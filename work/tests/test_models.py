@@ -164,3 +164,20 @@ class TestPhasePool(unittest.TestCase):
             out["ef"].sum().backward()
             self.assertIsNotNone(m.phase.harm.proj.weight.grad, kind)
             self.assertIsNotNone(m.phase.range.proj.weight.grad, kind)
+
+
+class TestDropoutOptions(unittest.TestCase):
+    def test_same_state_dict_and_eval_identity(self):
+        from cardiac.models import FeatModel
+        for kind, nl, kw in (("sync", 2, {"clock": "fixed", "drop": 0.2}), ("bigru", 3, {"dropout": 0.2})):
+            torch.manual_seed(0)
+            ref = FeatModel(kind, 768, 64, nl, {k: v for k, v in kw.items() if k not in ("drop", "dropout")})
+            torch.manual_seed(0)
+            m = FeatModel(kind, 768, 64, nl, {**kw, "in_drop": 0.3, "head_drop": 0.3})
+            self.assertEqual(ref.state_dict().keys(), m.state_dict().keys())
+            m.load_state_dict(ref.state_dict())
+            x = torch.randn(2, 20, 768)
+            with torch.no_grad():
+                self.assertTrue(torch.allclose(ref.eval()(x)["ef"], m.eval()(x)["ef"], atol=1e-5))
+                m.train()
+                self.assertFalse(torch.allclose(m(x)["ef"], m(x)["ef"]))

@@ -7,7 +7,7 @@
 # (<prefix>_<name>_<tag>_s<seed>), so recipe variants never overwrite the reference runs.
 param([string]$lr = "3e-4", [string]$features = "panecho", [int]$epochs = 40, [string]$seeds = "0,1,2",
       [string]$only = "", [string]$log = "run_feat_seeds", [switch]$noeval, [string]$extra = "",
-      [string]$tag = "")
+      [string]$tag = "", [string]$aux = "", [string]$prefix = "")
 # -File passes "a,b" as one string: split here
 $seedList = @($seeds -split ',' | ForEach-Object { [int]$_ })
 $onlyList = @(if ($only) { $only -split ',' })
@@ -23,7 +23,8 @@ function Step($name, [scriptblock]$cmd) {
     & $cmd 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 "$logs\$name.log"
     "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] END $name exit=$LASTEXITCODE" | Tee-Object -Append "$logs\$log.log"
 }
-$prefix = @{ 'panecho' = 'pe'; 'panecho_s3' = 'pe3'; 'panecho_s3_g3' = 'pe3g' }[$features]
+if (-not $prefix) { $prefix = @{ 'panecho' = 'pe'; 'panecho_s3' = 'pe3'; 'panecho_s3_g3' = 'pe3g' }[$features] }
+if ($aux) { $extraList += @('--aux-features', $aux) }
 $vol = 'vol_readout=True,aux_weight=1.0,conv_pad=replicate,vol_trim=2'
 # name -> (temporal, n_layers, temporal-kw); all ~1.07-1.12M temporal parameters except identity
 $configs = [ordered]@{
@@ -44,6 +45,17 @@ $configs = [ordered]@{
     'sync_novol_fixed_phase' = @('sync', 2, 'clock=fixed,conv_pad=replicate,pool=phase');
     'sync_novol_mix_phase' = @('sync', 2, 'clock=mix,conv_pad=replicate,pool=phase');
     'bigru_phase'       = @('bigru', 3, 'pool=phase');
+    'sync_fixed_win'    = @('sync', 2, 'clock=fixed,conv_pad=replicate,init_period=6.25');
+    # regularisation screen (same options for every block; drop = sync residual dropout, dropout = GRU inter-layer)
+    'sync_fx_ind2'      = @('sync', 2, 'clock=fixed,conv_pad=replicate,in_drop=0.2');
+    'sync_fx_ind4'      = @('sync', 2, 'clock=fixed,conv_pad=replicate,in_drop=0.4');
+    'sync_fx_drop1'     = @('sync', 2, 'clock=fixed,conv_pad=replicate,drop=0.1');
+    'sync_fx_hd3'       = @('sync', 2, 'clock=fixed,conv_pad=replicate,head_drop=0.3');
+    'bigru_ind2'        = @('bigru', 3, 'in_drop=0.2');
+    'bigru_ind4'        = @('bigru', 3, 'in_drop=0.4');
+    'bigru_drop1'       = @('bigru', 3, 'dropout=0.1');
+    'bigru_hd3'         = @('bigru', 3, 'head_drop=0.3');
+    'mamba_ind2'        = @('mamba', 2, 'expand=1,in_drop=0.2');
     'sync_noclock'      = @('sync', 2, "clock=none,$vol");
     'sync_fixed'        = @('sync', 2, "clock=fixed,$vol");
     'sync_learned'      = @('sync', 2, "clock=learned,$vol");

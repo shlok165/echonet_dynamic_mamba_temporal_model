@@ -5,7 +5,7 @@
 #        [-enclr 3e-5] [-ntune 3] [-ema 0.999] [-init ema] [-tag ft] [-log run_ft]
 param([string]$only = "bigru,sync_novol", [string]$seeds = "0", [int]$epochs = 5, [string]$lr = "1e-4",
       [string]$enclr = "3e-5", [int]$ntune = 3, [string]$ema = "0.999", [string]$init = "ema",
-      [string]$tag = "ft", [string]$log = "run_ft", [switch]$noeval)
+      [string]$tag = "ft", [string]$log = "run_ft", [switch]$noeval, [switch]$augment)
 $seedList = @($seeds -split ',' | ForEach-Object { [int]$_ })
 $onlyList = @($only -split ',')
 $ErrorActionPreference = "Continue"
@@ -22,10 +22,13 @@ $configs = @{
     'mamba'            = @('mamba', 2, 'expand=1');
     'sync_novol'       = @('sync', 2, 'clock=hr,conv_pad=replicate');
     'sync_novol_fixed' = @('sync', 2, 'clock=fixed,conv_pad=replicate');
-    'sync_novol_noclk' = @('sync', 2, 'clock=none,conv_pad=replicate')
+    'sync_novol_noclk' = @('sync', 2, 'clock=none,conv_pad=replicate');
+    'bigru_drop1'      = @('bigru', 3, 'dropout=0.1');
+    'mamba_ind2'       = @('mamba', 2, 'expand=1,in_drop=0.2')
 }
 $common = @('--panecho-tune', "$ntune", '--T', '32', '--stride', '2', '--pad', 'loop', '--pool-valid', '--batch', '16',
             '--epochs', "$epochs", '--lr', $lr, '--enc-lr', $enclr, '--ema', $ema, '--workers', '4', '--val-workers', '2')
+if ($augment) { $common += '--augment' }   # StackClips: per-clip affine + intensity (cardiac/dataset.py)
 foreach ($seed in $seedList) {
     foreach ($name in $onlyList) {
         $c = $configs[$name]

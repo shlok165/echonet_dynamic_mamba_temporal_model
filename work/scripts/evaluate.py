@@ -63,7 +63,8 @@ def make_clips(a, split, **kw):
     """The run's dataset: decoded frames, its cached frozen features (args "features"), or PanEcho's
     3-frame-stack images (args "panecho_tune")."""
     if a.get("features"):
-        return FeatClips(split, config.feat_dir(a["features"]), **kw)
+        aux = [config.feat_dir(n) for n in a["aux_features"].split("+")] if a.get("aux_features") else None
+        return FeatClips(split, config.feat_dir(a["features"]), aux_dir=aux, **kw)
     if a.get("panecho_tune"):
         return StackClips(split, **kw)
     return EchoClips(split, **kw)

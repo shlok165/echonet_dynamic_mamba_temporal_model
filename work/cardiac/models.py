@@ -428,6 +428,9 @@ class FeatModel(nn.Module):
         kw = dict(temporal_kw or {})
         g, gd, gp = kw.pop("grid_tokens", 0), kw.pop("grid_dim", 96), kw.pop("grid_drop", 0.0)
         pool, pool_k = kw.pop("pool", "mean"), kw.pop("pool_k", 16)
+        # regularisers shared by every temporal block (no parameters, so state dicts are unchanged)
+        self.in_drop = nn.Dropout(kw.pop("in_drop", 0.0))      # dropout on the frozen input features
+        self.head_drop = nn.Dropout(kw.pop("head_drop", 0.0))  # dropout on the pooled vector
         self.grid = GridAdapter(d_in, g, gd, gp) if g else None
         self.temporal = make_temporal(temporal, g * gd if g else d_in, d_model, n_layers, **kw)
         self.phase = PhasePool(d_model, pool_k) if pool == "phase" else None
@@ -438,7 +441,7 @@ class FeatModel(nn.Module):
         f = video.float()
         if self.grid is not None:
             f = self.grid(f)
-        z = self.temporal(f)
+        z = self.temporal(self.in_drop(f))
         if valid is None:
             pooled = z.mean(1)
         else:
@@ -446,7 +449,7 @@ class FeatModel(nn.Module):
             pooled = (z * w).sum(1) / w.sum(1).clamp_min(1)
         if self.phase is not None:
             pooled = torch.cat((pooled, self.phase(z, f, self.temporal).to(pooled.dtype)), -1)
-        return {"ef": self.head(pooled).squeeze(-1), "Z": z, "F": f}
+        return {"ef": self.head(self.head_drop(pooled)).squeeze(-1), "Z": z, "F": f}
 
 
 def count_params(m: nn.Module) -> int:

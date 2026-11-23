@@ -8,11 +8,16 @@ into channels; scripts/panecho_zeroshot.py). Still one embedding per frame, in t
 Output: one float16 .npy per video, (n_decoded_frames, D), in <ECHO_DATA>\cache\feats_<encoder>[_s3]\,
 and index.csv (FileName, Split, n_header, n_decoded). Resumable: videos with an existing file are skipped.
 The encoder is frozen; nothing here uses labels.
+--aug k (k >= 1): augmented copy k of the cache for training (feats_<encoder>[_s3]_aug<k> under config.CACHE2,
+TRAIN videos only by default): each video gets one random affine (rotation +-10 deg, zoom 0.9-1.1, shift +-12 px
+on the 256 x 256 frame, before the centre crop) and one contrast / brightness change (x 0.8-1.2, +-20 grey
+levels), the same for all its frames, drawn from a generator seeded by (k, video name).
 
 Usage: py.cmd scripts\cache_features.py [--encoder panecho] [--stack 1|3] [--workers 3] [--chunk 128]
 """
 import argparse
 import os
+import zlib
 import sys
 import time
 from pathlib import Path
@@ -29,8 +34,8 @@ from cardiac import config  # noqa: E402
 
 
 class WholeVideos(Dataset):
-    def __init__(self, names, out_dir):
-        self.names, self.out_dir = names, out_dir
+    def __init__(self, names, out_dir, aug=0):
+        self.names, self.out_dir, self.aug = names, out_dir, aug
 
     def __len__(self):
         return len(self.names)
@@ -38,12 +43,22 @@ class WholeVideos(Dataset):
     def __getitem__(self, i):
         name = self.names[i]
         cap = cv2.VideoCapture(f"{config.VIDEO_DIR}/{name}.avi")
+        M = gain = bias = None
+        if self.aug:
+            r = np.random.default_rng(zlib.crc32(f"aug{self.aug}:{name}".encode()))
+            M = cv2.getRotationMatrix2D((127.5, 127.5), r.uniform(-10, 10), r.uniform(0.9, 1.1))
+            M[:, 2] += r.uniform(-12, 12, 2)
+            gain, bias = r.uniform(0.8, 1.2), r.uniform(-20, 20)
         frames = []
         while True:
             ok, f = cap.read()
             if not ok:
                 break
-            f = cv2.resize(f[..., ::-1], (256, 256), interpolation=cv2.INTER_AREA)[16:240, 16:240]  # RGB
+            f = cv2.resize(f[..., ::-1], (256, 256), interpolation=cv2.INTER_AREA)  # RGB
+            if M is not None:
+                f = cv2.warpAffine(f, M, (256, 256), flags=cv2.INTER_LINEAR, borderValue=0)
+                f = np.clip(f.astype(np.float32) * gain + bias, 0, 255).astype(np.uint8)
+            f = f[16:240, 16:240]
             frames.append(f)
         cap.release()
         return name, torch.from_numpy(np.ascontiguousarray(np.stack(frames)))  # (T, 224, 224, 3) uint8
@@ -56,28 +71,35 @@ def main():
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--chunk", type=int, default=128)
     ap.add_argument("--stack", type=int, default=1, choices=[1, 3])
+    ap.add_argument("--dilation", type=int, default=1,
+                    help="with --stack 3: channels hold frames (t-d, t, t+d); d > 1 -> feats_<encoder>_s3d<d> on CACHE2")
     ap.add_argument("--grid", type=int, default=0,
                     help="G > 0: store the last-stage map average-pooled to G x G (+ the final LayerNorm per position), "
                          "(n_frames, G*G, 768), in feats_<encoder>[_s3]_g<G> under config.CACHE2")
+    ap.add_argument("--aug", type=int, default=0, help="k >= 1: augmented copy k (see the module docstring)")
+    ap.add_argument("--splits", default=None, help="comma-separated splits to cache (default: all; TRAIN with --aug)")
     a = ap.parse_args()
-    name = f"feats_{a.encoder}" + ("_s3" if a.stack == 3 else "") + (f"_g{a.grid}" if a.grid else "")
-    out_dir = (config.CACHE2 if a.grid else config.CACHE) / name
+    name = (f"feats_{a.encoder}" + ("_s3" if a.stack == 3 else "") + (f"d{a.dilation}" if a.dilation > 1 else "")
+            + (f"_g{a.grid}" if a.grid else "")
+            + (f"_aug{a.aug}" if a.aug else ""))
+    out_dir = (config.CACHE2 if a.grid or a.aug or a.dilation > 1 else config.CACHE) / name
     out_dir.mkdir(parents=True, exist_ok=True)
     fl = pd.read_csv(config.FILELIST)
-    todo = [n for n in fl.FileName if not (out_dir / f"{n}.npy").exists()]
+    splits = (a.splits or ("TRAIN" if a.aug else ",".join(fl.Split.unique()))).split(",")
+    todo = [n for n, s in zip(fl.FileName, fl.Split) if s in splits and not (out_dir / f"{n}.npy").exists()]
     print(f"{len(fl)} videos, {len(todo)} to do -> {out_dir}", flush=True)
     dev = torch.device("cuda")
     from cardiac.panecho import MEAN, STD, panecho_image_encoder
     enc = panecho_image_encoder().to(dev).eval().to(memory_format=torch.channels_last)
     mean = torch.tensor(MEAN, device=dev).view(1, 3, 1, 1)
     std = torch.tensor(STD, device=dev).view(1, 3, 1, 1)
-    dl = DataLoader(WholeVideos(todo, out_dir), batch_size=None, num_workers=a.workers, pin_memory=True)
+    dl = DataLoader(WholeVideos(todo, out_dir, a.aug), batch_size=None, num_workers=a.workers, pin_memory=True)
     t0, n_fr = time.perf_counter(), 0
     for k, (name, fr) in enumerate(dl):
         x = fr.to(dev, non_blocking=True).permute(0, 3, 1, 2)
         if a.stack == 3:
             t = torch.arange(x.shape[0], device=dev)
-            nb = torch.stack([(t - 1).clamp_min(0), t, (t + 1).clamp_max(x.shape[0] - 1)], 1)   # (T, 3)
+            nb = torch.stack([(t - a.dilation).clamp_min(0), t, (t + a.dilation).clamp_max(x.shape[0] - 1)], 1)   # (T, 3)
             x = torch.stack([x[nb[:, j], j] for j in range(3)], 1)                            # channel j <- t-1+j
         feats = []
         for i in range(0, x.shape[0], a.chunk):

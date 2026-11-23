@@ -219,13 +219,14 @@ class SyncMixer(nn.Module):
 
 
 class SyncLayer(nn.Module):
-    def __init__(self, d_model, **kw):
+    def __init__(self, d_model, drop=0.0, **kw):
         super().__init__()
         self.norm = RMSNorm(d_model)
         self.mixer = SyncMixer(d_model, **kw)
+        self.drop = nn.Dropout(drop)     # residual-branch dropout (no parameters)
 
     def forward(self, x, omega=None, rot=None):
-        return x + self.mixer(self.norm(x), omega, rot)
+        return x + self.drop(self.mixer(self.norm(x), omega, rot))
 
 
 class SyncTemporal(nn.Module):
@@ -243,7 +244,7 @@ class SyncTemporal(nn.Module):
     def __init__(self, d_in=512, d_model=256, n_layers=2, clock="hr", min_period=6.0, max_period=48.0,
                  vol_readout=False, aux_weight=0.0, vol_tau=0.1, min_clock_T=0, prior_period=22.5,
                  area_readout=False, area_level=2, area_gamma=1.5, vol_trim=0, range_k=0, range_trim=2, harm_k=0,
-                 harm_clock="hr", **kw):
+                 harm_clock="hr", init_period=24.0, **kw):
         """min_clock_T: clips shorter than this many frames cannot contain a beat, so the clock falls back
         to prior_period (median VAL period in sampled frames at stride 2, scripts/check_clock.py).
         area_readout (needs vol_readout): the log-volume curve is gamma * log(area of a learned soft mask
@@ -255,7 +256,8 @@ class SyncTemporal(nn.Module):
         the block output before the volumetric readout.
         harm_k > 0: heart-rate harmonic-amplitude readout (models.HarmonicReadout) of harm_k channels; its
         frequency is the label-free clock ("hr", also when the mixer's clock is none/learned) or the prior
-        period for every clip ("prior", ablation)."""
+        period for every clip ("prior", ablation).
+        init_period: initial learned period P (in time steps) of the fixed / tempered / mix clocks."""
         super().__init__()
         assert vol_readout or not area_readout
         self.vol_trim = vol_trim
@@ -269,7 +271,7 @@ class SyncTemporal(nn.Module):
         self.range = RangeReadout(d_model, range_k, trim=range_trim) if range_k else None
         self.harm = HarmonicReadout(d_model, harm_k) if harm_k else None
         self.harm_clock = harm_clock
-        self.log_period = nn.Parameter(torch.tensor(math.log(24.0))) if clock in ("fixed", "tempered", "mix") else None
+        self.log_period = nn.Parameter(torch.tensor(math.log(init_period))) if clock in ("fixed", "tempered", "mix") else None
         self.temper = nn.Parameter(torch.tensor(0.0)) if clock == "tempered" else None   # gamma = sigmoid
         self.vol_readout, self.aux_weight = vol_readout, aux_weight
         if vol_readout:

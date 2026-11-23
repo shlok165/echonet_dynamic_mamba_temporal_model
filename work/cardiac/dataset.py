@@ -271,7 +271,8 @@ class FeatClips(EchoClips):
     """
 
     def __init__(self, split: str, feat_dir: str | Path, clip_mode: str = "even", warp: float = 1.0,
-                 hr_csv: str | Path | None = None, **kw):
+                 hr_csv: str | Path | None = None, aux_dir: str | Path | None = None,
+                 alt_dirs: list | None = None, **kw):
         """clip_mode (mode="multi" only): "even" = evenly spaced starts; "phase" = starts one whole-video
         cardiac period apart, beginning at the same phase of the cycle (period from hr_csv =
         results/hr_reference.csv, phase from the first principal component of the video's features; both
@@ -282,8 +283,25 @@ class FeatClips(EchoClips):
         idx = pd.read_csv(Path(feat_dir) / "index.csv").set_index("FileName")
         self.feat_dir = str(feat_dir)
         self.n_frames = idx.loc[self.names, "n_decoded"].to_numpy(np.int64)
+        # alt_dirs (random mode only): pixel-augmented copies of the cache (cache_features.py --aug k); each
+        # sampled clip reads the original or one copy, uniformly (same frames, same frame counts)
+        self.alt_dirs = [str(d) for d in (alt_dirs or [])]
+        assert not self.alt_dirs or self.mode == "random", "augmented copies are for training clips only"
+        for d in self.alt_dirs:
+            n_alt = pd.read_csv(Path(d) / "index.csv").set_index("FileName").loc[self.names, "n_decoded"].to_numpy()
+            assert (n_alt == self.n_frames).all(), f"{d}: frame counts differ from {feat_dir}"
         assert clip_mode in ("even", "phase")
         self.clip_mode, self.warp = clip_mode, float(warp)
+        # aux_dir: a sliding-window video-encoder cache (scripts/cache_echoprime.py); every clip frame t gets the
+        # embedding of the window centred nearest it (window w covers frames hop*w ... hop*w + 31) appended
+        # aux_dir may also be a list; a cache without a "hop" column is per-frame (cache_features.py) and is
+        # read at the clip's own frame indices (multi-rate motion stacks, single-frame features, ...)
+        dirs = [] if not aux_dir else (list(aux_dir) if isinstance(aux_dir, (list, tuple)) else [aux_dir])
+        self.aux = []
+        for d in dirs:
+            ix = pd.read_csv(Path(d) / "index.csv")
+            self.aux.append((str(d), int(ix["hop"].iloc[0]) if "hop" in ix.columns else None))
+        self.aux_dir = self.aux[0][0] if self.aux else None
         self.phase_starts = None
         if clip_mode == "phase" and self.mode == "multi":
             hr = pd.read_csv(hr_csv or (config.RESULTS / "hr_reference.csv")).set_index("FileName")["period_frames"]
@@ -345,7 +363,15 @@ class FeatClips(EchoClips):
         else:
             idx, valid, eff_stride = clip_indices(int(self.n_frames[v]), self.T, self.stride, start, self.pad)
             idx, valid = idx[order], valid[order]
-            feats = np.load(f"{self.feat_dir}/{self.names[v]}.npy", mmap_mode="r")[idx]
+            src = self.feat_dir
+            if self.alt_dirs:
+                j = int(rng.integers(len(self.alt_dirs) + 1))
+                src = self.alt_dirs[j - 1] if j else self.feat_dir
+            feats = np.load(f"{src}/{self.names[v]}.npy", mmap_mode="r")[idx]
+        for d, hop in self.aux:
+            aux = np.load(f"{d}/{self.names[v]}.npy", mmap_mode="r")
+            w = idx if hop is None else np.clip(np.round((idx - 15.5) / hop), 0, len(aux) - 1).astype(np.int64)
+            feats = np.concatenate((np.asarray(feats, dtype=np.float16), aux[w]), -1)
         if self.augment and self.aug == "strong" and rng.random() < 0.5:
             feats, idx, valid = feats[::-1], idx[::-1].copy(), valid[::-1].copy()
         return {
@@ -370,12 +396,13 @@ class StackClips(EchoClips):
     the video ends), after PanEcho's preprocessing (resize to 256 with cv2.INTER_AREA, centre crop 224):
     exactly the images that scripts/cache_features.py --stack 3 encodes, so a frozen encoder on these
     clips reproduces the feats_panecho_s3 cache. Same clip sampling and returned keys as EchoClips;
-    "video" is uint8 (T, 3, 224, 224). No pixel augmentation.
+    "video" is uint8 (T, 3, 224, 224).
+    augment=True (training clips): one random affine per clip on the 256 x 256 frames before the centre crop
+    (rotation +-10 deg, zoom 0.9-1.1, shift +-12 px) and one contrast / brightness change (x 0.8-1.2, +-20 grey
+    levels), the same for all frames of the clip; the ranges of cache_features.py --aug, but drawn per clip.
     """
 
     def __init__(self, split: str, **kw):
-        if kw.get("augment"):
-            raise ValueError("StackClips has no augmentation")
         super().__init__(split, **kw)
 
     def __getitem__(self, i: int):
@@ -395,8 +422,15 @@ class StackClips(EchoClips):
         nb = np.stack([np.maximum(idx - 1, 0), idx, np.minimum(idx + 1, n - 1)], 1)    # (T, 3)
         u, inv = np.unique(nb, return_inverse=True)
         frames = load_frames(f"{self.video_dir}/{self.names[v]}.avi", u)               # (U, H, W, 3) RGB
-        big = np.stack([cv2.resize(np.ascontiguousarray(f), (256, 256), interpolation=cv2.INTER_AREA)[16:240, 16:240]
-                        for f in frames])                                             # (U, 224, 224, 3)
+        big = np.stack([cv2.resize(np.ascontiguousarray(f), (256, 256), interpolation=cv2.INTER_AREA)
+                        for f in frames])                                             # (U, 256, 256, 3)
+        if self.augment and rng is not None:
+            M = cv2.getRotationMatrix2D((127.5, 127.5), rng.uniform(-10, 10), rng.uniform(0.9, 1.1))
+            M[:, 2] += rng.uniform(-12, 12, 2)
+            gain, bias = rng.uniform(0.8, 1.2), rng.uniform(-20, 20)
+            big = np.stack([cv2.warpAffine(f, M, (256, 256), flags=cv2.INTER_LINEAR, borderValue=0) for f in big])
+            big = np.clip(big.astype(np.float32) * gain + bias, 0, 255).astype(np.uint8)
+        big = np.ascontiguousarray(big[:, 16:240, 16:240])                            # (U, 224, 224, 3)
         inv = inv.reshape(nb.shape)
         x = np.stack([big[inv[:, j], :, :, j] for j in range(3)], 1)                  # (T, 3, 224, 224)
         return {

@@ -53,6 +53,12 @@ def get_args(argv=None):
     ap.add_argument("--grad-ckpt", action="store_true")
     ap.add_argument("--features", default=None,
                     help="train on cached frozen per-frame features <CACHE>/feats_<name> (no encoder), e.g. panecho")
+    ap.add_argument("--aux-features", default=None,
+                    help="with --features: a sliding-window video-encoder cache (e.g. echoprime_h8_z10) whose nearest "
+                         "window embedding is appended to every frame's features")
+    ap.add_argument("--aug-copies", type=int, default=0,
+                    help="with --features: each training clip reads its features from the original cache or one of "
+                         "feats_<features>_aug1..N (pixel-augmented copies, cache_features.py --aug k), uniformly")
     ap.add_argument("--panecho-tune", type=int, default=0,
                     help="fine-tune the PanEcho encoder (cardiac/panecho.py) on 3-frame-stack clips with its last N "
                          "ConvNeXt blocks trainable (3 = stage 4)")
@@ -177,13 +183,18 @@ def main(argv=None):
     common = dict(T=args.T, stride=args.stride, pad=args.pad)
     if args.features:
         feat_dir = config.feat_dir(args.features)
-        Clips = lambda split, **kw: FeatClips(split, feat_dir, **kw)  # noqa: E731
+        aux = [config.feat_dir(n) for n in args.aux_features.split("+")] if args.aux_features else None
+        Clips = lambda split, **kw: FeatClips(split, feat_dir, aux_dir=aux, **kw)  # noqa: E731
     elif args.panecho_tune:
         Clips = StackClips
     else:
         Clips = EchoClips
+    alt = {}
+    if args.aug_copies:
+        assert args.features, "--aug-copies needs --features"
+        alt = dict(alt_dirs=[config.feat_dir(f"{args.features}_aug{k}") for k in range(1, args.aug_copies + 1)])
     train_ds = Clips("TRAIN", mode="random", augment=args.augment, aug=args.aug, subset_frac=args.subset_frac,
-                     subset_seed=args.subset_seed, max_videos=args.max_videos, **common)
+                     subset_seed=args.subset_seed, max_videos=args.max_videos, **common, **alt)
     train_ds.sample_seed = args.seed
     val_ds = Clips("VAL", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common)
     sampler = EpochSampler(len(train_ds), seed=args.seed)
