@@ -77,4 +77,24 @@ The variance of the per-video difference splits into two parts, a between-video 
 - No model, setting or checkpoint is changed after it.
 
 ## Amendments
-(none yet)
+
+### A1 (2026-11-24, before any Task 1–5 run): primary endpoint switched to the TRAIN cross-validation
+- **What changes:**
+  - The **primary** endpoint is now the 5-fold cross-validated paired ΔMAE (sync − tuned BiGRU) on out-of-fold TRAIN predictions, n = 7465.
+  - The official VAL comparison becomes the **key secondary** endpoint. The Holm correction over the two is kept.
+- **Reason:** every design choice in Phases 1–5 was made on VAL. VAL is therefore a tuned-on set for sync and biased in its favour. The TRAIN folds were never used for any choice.
+- **Reporting:** the official-split numbers (VAL now, TEST at the declared second look) stay the reported headline accuracy. CV models train on about 5972 videos, so CV MAE is not comparable to official-split MAE. This is stated wherever both appear.
+- **CV design:**
+  - 5 folds by video ID, seed 0.
+  - **2 seeds per fold** for each of the three models (30 runs, ~35 h).
+  - The seed predictions are averaged within each fold before forming the out-of-fold prediction vector.
+  - Expected SE ≈ 0.0155, giving ~73% power for a true gap of 0.040.
+- **Order:** Task 3 (schedule and checkpoint rule) runs before Task 2. Nothing that feeds Task 2 is decided after Task 2 starts.
+
+### A2 (2026-11-24, before the extra seeds exist): rule for adopting Huber loss
+- **Candidate:** 3 layers, d_state 32, Huber loss. Seed 0 gave 3.836, against 3.899 for the same model with MSE. Seeds 1 and 2 of the Huber run are trained next.
+- **Adoption rule:** Huber is adopted only if both conditions hold:
+  - the 3-seed mean VAL MAE (4 clips) of 3 layers + Huber is at least 0.03 lower than the 3-seed mean of the same model with MSE (3.935);
+  - and it is at least 0.03 lower than the locked 2-layer MSE reference (3.927).
+- **If adopted:** tuned BiGRU and tuned Mamba also train with Huber (δ = 0.25 in standardised units).
+- **Otherwise:** all three models stay on MSE, and sync stays the 2-layer locked model.
