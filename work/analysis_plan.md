@@ -141,3 +141,14 @@ Same 9 checkpoints, VAL (`scripts/task1_variance.py` → `results/task1_val.json
   - A new arm replaces R40-last only if it is at least 0.03 better than R40-last on that average **and** better for each of the three models.
   - Otherwise R40-last stays.
   - The chosen arm and checkpoint rule are used unchanged in Task 2 and Task 6.
+
+### A5 (2026-11-24, before any Task 3 arm result was read): corrections to A3, A4 and the power section
+No decision rule changes. These correct how earlier entries were described.
+- **A4's "Selection bias" column is mislabelled.** Best-epoch minus end-of-training mixes two things: optimism from picking the epoch on VAL, and real overtraining (the model gets worse after its best epoch).
+  - From the per-epoch single-clip VAL logs of the 40-epoch MSE runs (mean over seeds 0–2): the gap from the best epoch to the last epoch is 0.218 (sync), 0.053 (BiGRU) and 0.092 (Mamba).
+  - Replacing the minimum by the minimum of a 5-epoch moving average, and the last epoch by the mean of the last 5, leaves 0.199, 0.037 and 0.081. Most of the gap is therefore a sustained rise, i.e. overtraining, not single-epoch luck.
+  - This does not measure the optimism itself (the minimum is still chosen on VAL, and EMA makes neighbouring epochs correlated). Measuring it needs an epoch chosen on data not used for scoring.
+  - So R40-last is a late stopping point that penalises sync and Mamba more than BiGRU, and it must not be read as "the unbiased ranking". R20-last and CYC test schedules whose low-lr end falls near the best epoch.
+- **Equivalence:** an earlier report said TOST at ±0.10 holds for both comparators. That used best-epoch checkpoints. Under R40-last the 90% CI of sync − BiGRU is [−0.027, +0.148], outside the margin; sync − Mamba is [−0.042, +0.078], inside. TOST is decided on the recipe frozen for Task 2, not on either of these.
+- **CUPED covariate deviation in A3:** the plan specified the identity model on the same (multi-rate) input. No such run exists, so `pe3_identity_ema` (3-frame-stack input) was used, and the script wrongly called it pre-specified. The result (|r| ≤ 0.14, SE change below 1% for sync − BiGRU) is therefore for that substitute.
+- **A2 was decided on best-epoch VAL scores**, as A2 is written, after A4 had fixed the end-of-training rule. Its 0.071 gain (0.075 on seeds 1–2 alone, without the seed that triggered it) has not been confirmed under the end-of-training rule.
