@@ -152,3 +152,35 @@ No decision rule changes. These correct how earlier entries were described.
 - **Equivalence:** an earlier report said TOST at ±0.10 holds for both comparators. That used best-epoch checkpoints. Under R40-last the 90% CI of sync − BiGRU is [−0.027, +0.148], outside the margin; sync − Mamba is [−0.042, +0.078], inside. TOST is decided on the recipe frozen for Task 2, not on either of these.
 - **CUPED covariate deviation in A3:** the plan specified the identity model on the same (multi-rate) input. No such run exists, so `pe3_identity_ema` (3-frame-stack input) was used, and the script wrongly called it pre-specified. The result (|r| ≤ 0.14, SE change below 1% for sync − BiGRU) is therefore for that substitute.
 - **A2 was decided on best-epoch VAL scores**, as A2 is written, after A4 had fixed the end-of-training rule. Its 0.071 gain (0.075 on seeds 1–2 alone, without the seed that triggered it) has not been confirmed under the end-of-training rule.
+
+### A6 (2026-11-25, before any CV run): Task 3 result and the recipe the frozen rules give
+Sources: `scripts/task3_schedule.py --loss huber` → `results/task3_val_huber.json`; `scripts/task3_decide.py` → `results/task3_decision.json`. All VAL, 4 clips, T = 32, seeds 0–2, Huber loss (from A2). All 27 runs reached their last epoch. sync = 3 layers, d_state 32.
+
+| Arm | sync | BiGRU | Mamba | average | sync − BiGRU (95% CI, p) | sync − Mamba (95% CI, p) |
+|---|---|---|---|---|---|---|
+| R40-best (old rule, epoch picked on VAL) | 3.864 | 3.995 | 3.874 | — | −0.132 [−0.210, −0.056] 0.001 | −0.011 [−0.064, +0.041] 0.69 |
+| R40-last | 4.092 | 3.996 | 4.020 | 4.036 | +0.096 [−0.008, +0.199] 0.072 | +0.072 [−0.000, +0.143] 0.050 |
+| R20-last | 3.930 | 4.014 | 3.900 | 3.948 | −0.084 [−0.162, −0.005] 0.037 | +0.030 [−0.023, +0.083] 0.26 |
+| CYC-snap | 3.973 | 4.106 | 3.967 | 4.016 | −0.132 [−0.202, −0.064] <0.001 | +0.006 [−0.031, +0.044] 0.74 |
+| CYC-last | 3.961 | 4.084 | 3.922 | 3.989 | −0.123 [−0.209, −0.038] 0.005 | +0.039 [−0.008, +0.087] 0.11 |
+
+- **A4 decision: R40-last stays.** No new arm passes, because tuned BiGRU is worse under each of them (R20-last +0.018, CYC-snap +0.110, CYC-last +0.088), so the "better for each model" condition fails. R20-last has the lowest average (−0.088 vs R40-last).
+- **Consequence on VAL:** under the frozen recipe sync is worse than both baselines (+0.096 vs BiGRU, +0.072 vs Mamba). The −0.132 best-epoch gap does not hold under the end-of-training rule.
+- **Contradiction with A2:** the Huber adoption rule is met on best-epoch scores (3-layer Huber 3.864 vs 3-layer MSE 3.935 and 2-layer MSE 3.927), but not on end-of-training weights (4.092 vs 4.121, p 0.41, and vs 2-layer MSE 4.058, +0.034, p 0.33). A2 is not undone here.
+- **Equivalence (±0.10, 90% CI of seed-averaged errors):** sync vs Mamba holds under R40-best, R20-last, CYC-snap and CYC-last, and fails under R40-last ([+0.012, +0.131]). sync vs BiGRU fails under every arm. This replaces A5's statement about Mamba (which was for the 2-layer MSE models).
+- **Task 2 power, recomputed on the statistic Task 2 uses** (k = 2 seeds, predictions averaged per video, n = 7465; CV models train on 5972 videos, so this is approximate):
+
+  | Arm | gap vs BiGRU | SE | power at that gap (α 0.05 / Holm 0.025) | power at half the gap |
+  |---|---|---|---|---|
+  | R40-last | +0.046 | 0.0239 | 0.49 / 0.38 | 0.16 |
+  | R20-last | −0.110 | 0.0181 | 1.00 / 1.00 | 0.86 |
+  | R40-best | −0.140 | 0.0176 | 1.00 / 1.00 | 0.98 |
+
+  - 2 seeds per fold are enough against BiGRU under R20-last or R40-best, and not under R40-last, where 3 seeds (gap +0.027, power 0.22) do not help either.
+  - Against Mamba the power is 0.35–0.60 at the observed gaps under these three arms, so a difference from Mamba is not a target; Task 5 (TOST) covers it.
+- **Recipe as the frozen rules give it:** 40-epoch cosine, Huber δ = 0.25, EMA 0.999, lr 1e-3, batch 16, T = 32, stride 2, loop pad, pool-valid, multi-rate input; sync 3 layers d_state 32, tuned BiGRU dropout 0.1, tuned Mamba input dropout 0.2; end-of-training EMA weights; 4 evenly spaced clips; plain paired bootstrap; 5-fold CV on TRAIN as primary endpoint, official VAL as key secondary, 2 seeds per fold.
+- **Task 6 ensembles:** the locked recipe in "Averaged models" is replaced by this recipe (members are seeds 0 to K−1, no selection). The exclusion of "L1/Huber" and "3 layers" there applied to the Phase 5 search and is superseded by A2 for the locked recipe only.
+- **Open, for the user to decide before Task 2 starts (nothing changed yet):**
+  1. **Checkpoint rule.** `--fold` runs pick `best.pt` on the official VAL split, which is disjoint from the held-out TRAIN folds. Scoring CV with the VAL-selected epoch is therefore not selection-biased on the primary endpoint, unlike on VAL itself. A4 forbids this rule; using it would be a post-hoc amendment, made after seeing VAL results and before any CV result.
+  2. **Parameter count.** sync has 2.287M parameters against about 1.74M for the baselines.
+  3. **Seeds per fold** (2 or 3).
