@@ -98,3 +98,46 @@ The variance of the per-video difference splits into two parts, a between-video 
   - and it is at least 0.03 lower than the locked 2-layer MSE reference (3.927).
 - **If adopted:** tuned BiGRU and tuned Mamba also train with Huber (δ = 0.25 in standardised units).
 - **Otherwise:** all three models stay on MSE, and sync stays the 2-layer locked model.
+
+### A3 (2026-11-24): Task 1 result, evaluation setting frozen
+Same 9 checkpoints, VAL (`scripts/task1_variance.py` → `results/task1_val.json`):
+
+| Setting | SE sync−BiGRU | Δ sync−BiGRU | SE sync−Mamba | Δ sync−Mamba |
+|---|---|---|---|---|
+| 4 clips | 0.0343 | −0.040 (p 0.23) | 0.0282 | +0.003 |
+| 16 clips | 0.0343 (−0.3%) | −0.026 (p 0.43) | 0.0278 (−1.2%) | −0.001 |
+| 32 clips | 0.0343 (−0.1%) | −0.027 (p 0.41) | 0.0278 (−1.5%) | −0.006 |
+| 4 clips + CUPED, identity error | −0.4% | | −0.3% | |
+| 4 clips + CUPED, label EF | −0.5% | | −0.6% | |
+
+- **Correlations:** the per-video difference correlates only weakly with the covariates (|r| ≤ 0.14).
+- **Negative result:** no setting reaches the required 15% SE reduction.
+- **Frozen setting:** 4 evenly spaced clips at T = 32, with the plain paired bootstrap (no CUPED).
+- **Side note:** more clips shrink the sync − BiGRU gap from −0.040 to about −0.027.
+
+### A4 (2026-11-24, before any Task 3 run finished): Task 3 design and decision rule
+- **Checkpoint rule (fixed now):** the EMA weights at the end of the schedule (`--ckpt last`). No checkpoint or epoch is ever selected on VAL or on a held-out fold.
+  - Under this rule the existing 40-epoch runs give, for seeds 0–2 and 4 clips:
+
+  | Model | Best-epoch rule | End-of-training rule | Selection bias |
+  |---|---|---|---|
+  | sync | 3.927 | 4.058 | 0.131 |
+  | tuned BiGRU | 3.967 | 3.997 | 0.030 |
+  | tuned Mamba | 3.924 | 4.040 | 0.116 |
+
+  - The paired gaps under the end-of-training rule are sync − BiGRU +0.061 (95% CI [−0.044, +0.165], p 0.26) and sync − Mamba +0.018 (p 0.60).
+- **Arms:** run for all three models, seeds 0–2, with the loss from A2.
+
+  | Arm | Schedule | Prediction |
+  |---|---|---|
+  | R40-last | existing 40-epoch cosine | end-of-schedule weights |
+  | R20-last | 20-epoch cosine | end-of-schedule weights |
+  | CYC-snap | 21 epochs, 3 cosine cycles of 7 | mean prediction of the 3 cycle-end EMA snapshots (3× inference cost, 1× training) |
+  | CYC-last | the same runs | last snapshot only |
+
+  - Per-epoch VAL is switched off (`--val-every 0`), since VAL plays no part in training under this rule.
+- **Decision rule (model-neutral):**
+  - The recipe is the arm with the lowest **average over the three models** of the seed-mean VAL MAE.
+  - A new arm replaces R40-last only if it is at least 0.03 better than R40-last on that average **and** better for each of the three models.
+  - Otherwise R40-last stays.
+  - The chosen arm and checkpoint rule are used unchanged in Task 2 and Task 6.
