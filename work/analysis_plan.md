@@ -1,0 +1,80 @@
+# Analysis plan (v1, frozen 2026-11-24, before any run of Tasks 2–5)
+
+This plan fixes in advance how the final comparison of the multi-rate sync model against the tuned baselines is made and reported. Any change after this point is logged in the amendments section with its date and reason. No change is made after the relevant data exist.
+
+## Power basis (Task 0, `scripts/power_analysis.py` → `results/power_analysis_val.json`)
+These numbers come from the saved VAL predictions: multi-rate input, 3 seeds per model, 4 evaluation clips, T=32, n = 1288 videos.
+
+| Paired ΔMAE (sync − comparator) | Δ | bootstrap SE | 95% CI | 90% CI | p | SD of per-video Δ\|err\| |
+|---|---|---|---|---|---|---|
+| vs tuned BiGRU, seed-averaged errors | −0.040 | 0.0343 | [−0.107, +0.028] | [−0.097, +0.016] | 0.231 | 1.221 |
+| vs tuned Mamba, seed-averaged errors | +0.003 | 0.0282 | [−0.053, +0.057] | [−0.044, +0.049] | 0.910 | 1.009 |
+| vs tuned BiGRU, single seed paired by seed (mean of 3) | −0.040 | 0.046 | — | — | 0.24–0.61 | 1.636 |
+| vs tuned Mamba, single seed paired by seed (mean of 3) | +0.003 | 0.038 | — | — | 0.34–0.97 | 1.377 |
+
+The variance of the per-video difference splits into two parts, a between-video part and seed noise. Fitting var(k seeds) = c + e/k for the BiGRU comparison gives c = 0.90 and e = 1.78. Seed noise is therefore about two thirds of the single-seed variance.
+
+### Minimum detectable effect
+- MDE_sig = 1.96·SE: the smallest observed effect that reaches p < 0.05.
+- MDE_80 = 2.80·SE: the smallest true effect detected with 80% power.
+- Each cell is MDE_sig / MDE_80.
+- The 16 and 32 clip columns are extrapolated from 1, 2 and 4 clips. They assume independent clip noise, so they are optimistic.
+
+| sync vs tuned BiGRU | n = 1288 | 2576 | 5000 | 7465 |
+|---|---|---|---|---|
+| 3-seed average, 4 clips | 0.067 / 0.095 | 0.047 / 0.067 | 0.034 / 0.048 | 0.028 / 0.040 |
+| 3-seed average, 16 clips (extrap.) | 0.063 / 0.091 | 0.045 / 0.064 | 0.032 / 0.046 | 0.026 / 0.038 |
+| 3-seed average, 32 clips (extrap.) | 0.063 / 0.090 | 0.045 / 0.064 | 0.032 / 0.046 | 0.026 / 0.037 |
+| 1 seed, 4 clips | 0.089 / 0.128 | 0.063 / 0.090 | 0.045 / 0.065 | 0.037 / 0.053 |
+| 1 seed, 16 clips (extrap.) | 0.085 / 0.121 | 0.060 / 0.086 | 0.043 / 0.062 | 0.035 / 0.050 |
+
+## Endpoints
+- **Primary endpoint:** VAL MAE (EF points). The difference is sync − tuned BiGRU (multi-rate, BiGRU dropout 0.1).
+  - Each model's error is the per-video absolute error averaged over its seeds.
+  - Test: paired bootstrap over videos, 10,000 resamples, two-sided, α = 0.05 (`compare_vs_bigru.paired`).
+- **Key secondary endpoint:** the same contrast on out-of-fold predictions of a 5-fold cross-validation inside TRAIN (Task 2, n = 7465).
+  - Folds are made by video ID with seed 0. The official VAL and TEST splits are not used for training or for folds.
+  - Each CV model is trained on about 5972 videos, so CV MAE is not compared with official-split MAE.
+  - The checkpoint rule for CV runs is the Task 3 rule. It never uses the held-out fold.
+- **Secondary comparator:** tuned Mamba (multi-rate, input dropout 0.2), with the same tests.
+- **Multiplicity:** the primary and key secondary endpoints are reported with a Holm correction over the two. Everything else is descriptive.
+
+## Protocol matching
+- Every change to training, evaluation or checkpoint selection is applied identically to sync, tuned BiGRU and tuned Mamba.
+- A change counts as a result only if it is measured for all three.
+- Seeds are paired across models: same seed index, same fold split.
+
+## Evaluation setting
+- Default: 4 evenly spaced clips at T = 32.
+- Task 1 may replace this with 16 or 32 clips and/or a covariate-adjusted (CUPED) bootstrap. The rule is to pick the setting with the smallest SE of the primary contrast, provided the SE falls by at least 15%.
+- The choice and its SE are recorded in the amendments section before Task 6.
+- Allowed CUPED covariates are model-independent only:
+  - the per-video absolute error of the identity model (on the same input);
+  - the label EF.
+
+## Averaged (ensemble) models
+- **Membership rule:** every completed multi-rate sync run with the locked recipe, seeds 0 to K−1, with no selection by score.
+  - Locked recipe: `sync_novol_fixed`, EMA 0.999, MSE, lr 1e-3, T = 32, stride 2, loop padding, mean pool over valid frames, and the Task 3 schedule and checkpoint rule.
+- **Baselines:** the tuned BiGRU and tuned Mamba ensembles use the same K and the same recipe and budget.
+- **K:** the largest seed count completed for all three models. The target is K = 5.
+- An ensemble is compared only with an ensemble of the same size.
+- **Excluded:** runs with architecture or loss variants from Phase 5 (fusion, attention pooling, speed augmentation, mixup, L1/Huber, weight decay, T64, 3 layers) are never ensemble members.
+  - The "8 of 14 runs with MAE < 3.95" average (3.842) was selected on VAL. It is reported, if at all, only labelled as selection-biased.
+
+## Equivalence (Task 5)
+- **Method:** two one-sided tests (TOST) at α = 0.05 each. This is equivalent to the 90% CI of ΔMAE lying inside ±δ.
+- **Margin:** δ = 0.10 EF points.
+- **Why 0.10:** EF recomputed from the expert tracings (method of disks) differs from the FileList EF label by MAE 1.07 EF points (work/README.md). A margin of 0.10 is under one tenth of that label uncertainty, and about 2.5% of the models' MAE (~3.9). It is also below the 0.13 MDE_80 of a single-seed VAL comparison, so the margin is not trivially wide.
+- **Scope:** applied to sync vs tuned Mamba, and to sync vs tuned BiGRU if the primary and key secondary tests are not significant.
+
+## Test split
+- TEST was evaluated once, on 2026-10-31, for the pe3 lineup (sync fixed 4.043, BiGRU 4.105, Mamba 4.020).
+- Exactly one further look is allowed. It is a declared second look, after Tasks 0–5 are complete and this plan is final.
+- It contains only the final locked lineup at the frozen evaluation setting:
+  - the K-member ensembles of sync, tuned BiGRU and tuned Mamba;
+  - the seed-averaged single-model results of the same members.
+- It is reported next to the first look's numbers.
+- No model, setting or checkpoint is changed after it.
+
+## Amendments
+(none yet)
