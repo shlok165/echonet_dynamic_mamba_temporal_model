@@ -211,3 +211,31 @@ The pre-change results are in A6's table. These decisions supersede A4's decisio
 **6. Mamba: no superiority claim.** Task 5 (TOST, margin ±0.10, 90% CI) is run on the CV out-of-fold predictions (same statistic as the primary endpoint; sync − Mamba), VAL shown as descriptive, next to parameters and FLOPs of the two heads. sync − BiGRU gets the TOST only if the primary and key secondary are not significant.
 
 Unchanged: primary endpoint (CV out-of-fold MAE, sync − tuned BiGRU, paired bootstrap, 10,000 resamples, seed 0) and the Holm correction over {primary, VAL key secondary}; 4 evenly spaced clips for evaluation; TEST untouched until the declared second look.
+
+### A8 (2026-11-25, before the seeds-3/4 runs exist): talk of 2026-11-27, stop of Task 2, snapshot-rule result and its limits
+Decisions below are the user's, made after the Task 3 results (A6) were known. Sources: `scripts/headline.py` (VAL, 4 clips, T = 32) → `results/headline_val.json`. TEST is untouched.
+
+**1. Task 2 stopped.** No CV run was started. The schedule grid of A7 was stopped 4 minutes into its first run (`pe3xd24x1_sync_novol_fixed_ema20_s0`, partial, no result, not evaluated). A7's items 1–4 (inner-split CV, per-model schedules, 2-layer MSE lock) are **not run**; they stay in the file as the plan for a later CV.
+
+**2. Primary validation result for the talk (user's choice): the snapshot rule.** 3 cosine cycles of 7 epochs, the mean prediction of the 3 cycle-end EMA snapshots, per seed; seed-averaged |error|. It is *not* best-epoch-biased: no epoch or checkpoint is picked on VAL (the snapshots are fixed by the schedule), and it is the same for all three models.
+- **What it is not free of, stated wherever the result is shown:**
+  1. The snapshot arm was chosen as headline after all five arms' VAL results were known. Under the decision rule frozen before they existed (A4) it did not qualify (average change −0.021 against the required −0.03; BiGRU +0.110 worse).
+  2. The sync configuration (3 layers, d_state 32, Huber) was chosen on VAL among about a dozen variants (A2), failed its own adoption rule under end-of-training weights (A6), and was set aside in A7 in favour of 2-layer MSE. It is used here because the only cyclic runs for all three models are of this configuration.
+  3. Parameters: sync 2,287,090; tuned BiGRU 1,742,593; tuned Mamba 1,729,025. The sync model has 31% more parameters than BiGRU.
+  4. **The baselines were tuned under the 40-epoch schedule, and BiGRU is worse under the cyclic one (4.106 against 3.996 with 40-epoch final weights).** Against BiGRU's own 40-epoch final weights the snapshot-rule sync is −0.023 [−0.096, +0.051] (p 0.53); against BiGRU's MSE 40-epoch weights −0.024 (p 0.57); against BiGRU's 20-epoch final weights −0.040 (p 0.18).
+- **Values, seeds 0–2 (VAL):** sync 3.973, BiGRU 4.106, Mamba 3.967. sync − BiGRU −0.132 [−0.202, −0.064], p 0.0004 (same schedule, same protocol). sync − Mamba +0.006 [−0.031, +0.044], TOST ±0.10 satisfied (90% CI [−0.025, +0.037]).
+- **Each model under its own best rule without epoch picking** (VAL; the same 4 rules for each model): sync 20-epoch final weights 3.930, BiGRU 40-epoch final weights 3.996, Mamba 20-epoch final weights 3.900; sync − BiGRU −0.066 [−0.137, +0.005] (p 0.072), sync − Mamba +0.030 [−0.023, +0.083] (p 0.26). The full rule-by-rule matrix is in `results/headline_val.json`.
+- **Reading (to be shown with the table):** under identical protocol sync beats BiGRU significantly in the snapshot arm; most of that gap is BiGRU's loss under a schedule it was not tuned for; when each model is given its own best rule the gap is about −0.07 and not significant; there is no gap against Mamba. The result supports "schedule sensitivity", not "sync is better than BiGRU".
+
+**3. Checkpoint-rule table (five rows), as a finding.** Seeds 0–2, same three models and Huber loss, same runs as A6. Swing of the sync − BiGRU gap between the best-epoch rule and the end-of-schedule rule on the same runs: from −0.132 to +0.096 (0.228). sync and Mamba decay late in training (R40-last minus R40-best: sync +0.229, Mamba +0.146, BiGRU +0.000). Uncorrected p-values are in the table; Holm over the five rules leaves the sync − BiGRU difference significant for best-epoch, snapshot and last-snapshot only (Holm p 0.0024, 0.0020, 0.0138; 20-epoch 0.0732; 40-epoch final 0.0732). The statement "most EF papers report the best-epoch score" is not claimed: no literature survey was done.
+
+**4. Extra seeds (tonight only, 6 runs):** snapshot schedule, Huber, the same three models, seeds 3 and 4 (`cyc3_hub`), the only training started.
+- **Pre-registered membership (before these seeds exist):** 5 seeds = 0–4, all of them, no exclusion. Reported: per-seed MAE (spread), seed-averaged paired differences with 95% CI and p, TOST vs Mamba.
+- Ensembles: members = seeds 0–4 of the same runs for each model (5 for each), prediction averaging; also the 3-member ensemble (seeds 0–2). The 14-run sync average (3.869) is of unmatched size and recipe (includes Phase 5 variants, no 14-run baseline average exists) and, if mentioned, is labelled so.
+- The 3-seed table stays the same regardless of the 5-seed result; both are shown.
+
+**5. Task 4 (encoder adaptation) is not run.** Not run in this phase.
+
+**6. TEST second look:** not decided; the lineup and contrast for it must be fixed and written here before it is run. Open, flagged: the snapshot contrast is on a model configuration the locked lineup (A7) does not contain.
+
+**Not done in this phase:** Task 2, the per-model schedule grid, parameter matching, Tasks 4, 5 (TOST on CV) and 6.
