@@ -239,3 +239,33 @@ Decisions below are the user's, made after the Task 3 results (A6) were known. S
 **6. TEST second look:** not decided; the lineup and contrast for it must be fixed and written here before it is run. Open, flagged: the snapshot contrast is on a model configuration the locked lineup (A7) does not contain.
 
 **Not done in this phase:** Task 2, the per-model schedule grid, parameter matching, Tasks 4, 5 (TOST on CV) and 6.
+
+### A9 (2026-11-25 evening, before the capacity-matched runs exist): talk decisions, capacity match, equivalence
+User decisions from the paste of 2026-11-25; numbers from `scripts/equivalence.py` (VAL, 4 clips; `results/equivalence_val.json`) and `scripts/headline.py`. Nothing here uses TEST.
+
+**1. Framing accepted.** "Ahead in the snapshot arm, about level when each model gets its own best schedule"; the five-rule table is the finding. Defensible statement used on the slide: best-epoch-on-VAL is the rule this project itself used until this experiment, and it moves the sync − BiGRU gap by 0.23 on the same runs (the "most papers" statement is dropped; no survey was done).
+
+**2. TEST: no second look.** The 2026-10-31 first look is shown exactly as it stands and is described as the second look being deliberately reserved until model and rule are final. The first look belongs to the single-rate (3-frame-stack) lineup, not to the multi-rate models of the five-rule table; the slide must say so (TEST: sync fixed 4.043, BiGRU 4.105, Mamba 4.020).
+
+**3. Capacity-matched baselines (pre-registered before the runs):** Huber loss, 3 seeds (0–2), 20-epoch and 40-epoch cosine with end-of-schedule EMA weights, otherwise the existing protocol.
+- The plan asks for "3-layer tuned BiGRU and 3-layer tuned Mamba" matched to the 3-layer Huber sync (2,287,090 parameters).
+- **Deviation, logged:** the tuned BiGRU already has 3 layers (1,742,593). It is matched instead with the closest count: BiGRU 5 layers (2,335,489, +2.1% vs sync; 4 layers would be 2,039,041). Mamba 3 layers is 2,167,041 (−5.2% vs sync; the tuned Mamba has 2). Widths, dropout (0.1 / input dropout 0.2) and the rest are unchanged.
+- **Reported:** MAE per rule and per seed; paired differences against sync; the change caused by the extra layers (BiGRU 5 vs 3 layers, Mamba 3 vs 2 layers, paired); whether the extra layers help the baselines more than they help sync. The available sync depth contrast (3-layer Huber vs 2-layer MSE) is confounded with the loss and is reported only as such.
+
+**4. Equivalence (TOST, margin ±0.10, VAL, best-epoch rule of the project until A4).**
+- *Single-rate models, 1,153,698 parameters for sync_fixed (3 seeds):* sync_fixed 3.963, tuned Mamba 3.970, tuned BiGRU 4.026. sync_fixed − tuned Mamba −0.007 [90% CI −0.048, +0.035]: equivalent at 0.10. sync_fixed − tuned BiGRU −0.063 [90% CI −0.120, −0.007]: equivalence fails (the interval reaches −0.120).
+- *Multi-rate 3-layer Huber, sync − Mamba:* equivalent under best epoch (90% CI [−0.055, +0.033]), 20-epoch final ([−0.014, +0.074]) and snapshot average ([−0.025, +0.037]); **not** equivalent under 40-epoch final weights ([+0.012, +0.131]). sync − BiGRU is equivalent under none of the four.
+- The best-epoch equivalence is the rule the talk criticises. The end-of-schedule versions of the single-rate models are being evaluated tonight (inference only) and will be reported next to it.
+
+**5. Headline claims, what the scripts actually give (heads only; frozen encoder excluded from parameters and FLOPs):**
+- *PanEcho Transformer comparison (fine-tuned on our clip protocol, lr chosen on VAL from 3e-5, 1e-4, 3e-4 and 1e-3; 3 seeds, 14,187,265 params, 0.9186 GFLOP at T = 32).* sync_fixed (1,153,698 params, 0.0718 GFLOP) − Transformer −0.176 [−0.264, −0.088], p < 0.001, 12.3 times fewer parameters, 12.8 times fewer GFLOP. **The −0.158 in the request is the HR-clock sync (sync_hr, 0.0875 GFLOP), not the 0.072 GFLOP model.** Both comparisons use the best epoch on VAL; the Transformer also overtrains (best 4.139, last epoch 4.274, mean of its 3 seeds' per-epoch VAL MAE), and its last-epoch predictions are not stored per video, so only unpaired means can be shown for it under the last rule.
+- *Parameters and FLOPs vs the tuned Mamba:* sync_fixed has **1.013 times the parameters and 1.063 times the FLOPs** of Mamba (BiGRU: 1.001 / 1.035 times). "At fewer parameters and FLOPs" than the tuned Mamba is **not** true and must not be on the slide. What holds: the same size (1.3% larger) with equivalent accuracy, and 12 times smaller than the PanEcho Transformer.
+- *Model identity:* the 1.15M / 0.072 GFLOP numbers are the single-rate model. The five-rule table and the checkpoint-rule finding use the multi-rate 3-layer Huber models (2.287M / 1.743M / 1.729M). They are different models and must be labelled as such on the slides.
+
+**6. Task 4 and all other training remain off.** The only training queued after this amendment is item 3.
+
+**Questions log (2026-11-25, nothing is blocked on these):**
+1. BiGRU "3 layers": matched at 5 layers instead (item 3). Tell me if you want 4 layers.
+2. Which model carries the headline claims, single-rate (1.15M) or multi-rate 3-layer (2.29M)? Both would be needed for "1.15M … equivalent to tuned Mamba … checkpoint-rule finding".
+3. Wording for the Mamba comparison: "equivalent within 0.10 at the same size" (not "fewer parameters and FLOPs").
+4. Single-rate TOST and the PanEcho comparison are best-epoch-rule numbers; show them, or wait for the end-of-schedule versions?
