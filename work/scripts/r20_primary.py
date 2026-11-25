@@ -45,7 +45,7 @@ def branch_b(g, hi):
 
 def main():
     seeds = []
-    for s in range(8):
+    for s in range(5):                # seeds 0-4 only: seeds 5-9 (A14) are analysed once, by r20_seeds10.py
         try:
             for m in CFG:
                 pred(m, s)
