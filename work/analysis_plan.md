@@ -269,3 +269,27 @@ User decisions from the paste of 2026-11-25; numbers from `scripts/equivalence.p
 2. Which model carries the headline claims, single-rate (1.15M) or multi-rate 3-layer (2.29M)? Both would be needed for "1.15M … equivalent to tuned Mamba … checkpoint-rule finding".
 3. Wording for the Mamba comparison: "equivalent within 0.10 at the same size" (not "fewer parameters and FLOPs").
 4. Single-rate TOST and the PanEcho comparison are best-epoch-rule numbers; show them, or wait for the end-of-schedule versions?
+
+### A10 (2026-11-25 evening, before any R20-last seed-3/4 result exists): primary arm R20-last, pre-decided branches
+Decisions relayed through `E:\echo_project\results\claudescienceprompt.md` (entries 1–3 and section G). Scripts: `scripts/r20_primary.py` (→ `results/r20_primary_val.json`), `headline.py`, `capacity_match.py`, `equivalence.py`. VAL only.
+
+**1. Primary arm of the talk: R20-last** (20-epoch cosine, end-of-schedule EMA weights, Huber; sync 3 layers 2,287,090 parameters, tuned BiGRU 1,742,593, tuned Mamba 1,729,025). The user chose it after the seeds-0–2 results of all five arms were known (late amendment); it is not re-chosen after the 5-seed or capacity-matched results, and the result is reported as it falls.
+- Seeds 0–2: sync 3.930, BiGRU 4.014, Mamba 3.900. sync − BiGRU −0.084 [−0.162, −0.005], p 0.037; sync − Mamba +0.030 [−0.023, +0.083], p 0.26, TOST ±0.10: passes (90% CI [−0.014, +0.074]).
+- **Multiplicity:** p 0.037 is uncorrected; Holm over the five checkpoint rules gives 0.073 for this comparison (headline.py). It is the 20-epoch row of a table in which the arm was chosen after seeing it.
+- BiGRU's cost of being in this arm rather than its own best end-of-schedule rule (R40-last): +0.018 (seeds 0–2, p 0.49). Its cost in the cyclic-snapshot arm was +0.110 (4.106 vs 3.996). Both are reported.
+- Ensembles (R20-last, 3 members): sync 3.865, BiGRU 3.984, Mamba 3.850; sync − BiGRU −0.119 (p 0.004), sync − Mamba +0.016 (p 0.57).
+
+**2. Pre-registered membership for this arm:** seeds 0–4 for all three models. Seeds 3 and 4 are the 6 runs of queue 11, started after this amendment; the 5-seed table and the 5-member ensemble use all five. The earlier A8 membership for the snapshot arm (seeds 0–4) is unchanged; both arms are reported.
+
+**3. Branch rules (entry 3, copied):**
+- B1: gap ≤ −0.07 with 95% CI excluding 0 → primary slide as written. B2: gap between −0.05 and −0.07, or CI crossing 0 → "ahead of tuned BiGRU, not significant at 5 seeds", and the talk leads with equivalence to Mamba and efficiency. B3: gap above −0.05 → "no reliable advantage over BiGRU", and the talk leads with the checkpoint-rule finding. `r20_primary.py` prints the branch automatically.
+- A (capacity-matched baselines): if the 5-layer BiGRU at R20-last is still behind the 3-layer sync, that is the headline with parameter counts. If the extra layers close or reverse the gap, that is reported as the headline ("the sync advantage did not survive capacity matching") and the equivalence and efficiency claims become primary; no arm switch to rescue the gap. Mamba improving with its third layer is reported too.
+- C (TOST): the 90% interval of the R20-last arm is reported; if it fails 0.10, say equivalence was not established; the margin is not changed.
+- D (ensembles): a secondary slide only if sync beats both equally sized baseline ensembles with CIs excluding 0; members are seeds 0–K−1, never chosen by score.
+- F: anything not covered takes the option that makes sync look worse, logged.
+
+**4. Corrections accepted (section G):** (a) the 1.15M / 0.072 GFLOP numbers are the single-rate sync and the checkpoint-rule table is the multi-rate 3-layer Huber sync (2.29M); they are labelled separately on every slide. (b) PanEcho Transformer comparison: −0.176 [−0.264, −0.088], p < 0.001 (the −0.158 of entry 1 is dropped; it was the HR-clock variant). (c) The "fewer parameters and FLOPs than tuned Mamba" claim is deleted; the claim is "statistically equivalent to a tuned bidirectional Mamba at the same size", and the efficiency argument is against PanEcho's Transformer only. (d) Capacity matching: 5-layer BiGRU (2,335,489) and 3-layer Mamba (2,167,041). (e) All single-rate numbers are labelled best-epoch-selected until the end-of-schedule evaluations (queue 10) land; then the last-weights number is shown if it differs. (f) The TEST slide says the first look covered the single-rate models only and there will be no second look.
+
+**5. Wording note (mine, for the user):** entry 2's "the measured ranking depends on the checkpoint rule far more than on the architecture" is stronger than the data. The data support: the sync − BiGRU gap moves 0.23 between rules, which is larger than every single-rule sync − BiGRU gap measured (at most 0.13) and than the sync − Mamba gaps (at most 0.07).
+
+**6. Off, unchanged:** no TEST look, no cross-validation (Task 2), no encoder adaptation (Task 4).
