@@ -13,6 +13,8 @@ scripts/panecho_zeroshot.py, whose PanEchoEF and clip loader are reused here).
   T 32, stride 2, loop pad, mean over real frames; PanEcho's sinusoidal positions extended to 32).
 Predictions in evaluate.py's format: results/panecho_<stage>[_s3]_.../{split}_preds_T<16|32>.npz (+ eval json).
 TEST predictions are written only with --split TEST.
+--save-last (stage tune, VAL only): also writes the end-of-schedule EMA predictions, as <name>_rerun_last, and the
+  best-epoch ones as <name>_rerun; the original result folders are not touched.
 
 Usage: py.cmd scripts\panecho_probe.py --stage extract
        py.cmd scripts\panecho_probe.py --stage ridge
@@ -232,12 +234,16 @@ def tune(a, dev):
         print(json.dumps(log[-1]), flush=True)
         if mae < best:
             best, best_ep, best_state = mae, ep, copy.deepcopy(ema.module.state_dict())
+    stem = f"panecho_tune{'_s3' if a.clips == 's3' else ''}_lr{a.lr:g}"
+    last = predict(ema.module, "VAL") if a.save_last else None     # before the best epoch is restored
     ema.module.load_state_dict(best_state)
-    name = f"panecho_tune{'_s3' if a.clips == 's3' else ''}_lr{a.lr:g}_s{a.seed}"
+    name = f"{stem}{'_rerun' if a.save_last else ''}_s{a.seed}"
     extra = {"lr": a.lr, "seed": a.seed, "epochs": a.epochs, "best_epoch": best_ep, "ema": a.ema, "clips": a.clips,
              "log": log}
     for s in splits[1:]:
         write(name, s, *meta[s], predict(ema.module, s), extra, T)
+    if a.save_last:
+        write(f"{stem}_rerun_last_s{a.seed}", "VAL", *meta["VAL"], last, {**extra, "weights": "end of schedule (EMA)"}, T)
 
 
 def main():
@@ -254,7 +260,10 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--clips", default="panecho", choices=["panecho", "s3"],
                     help="tune: PanEcho's own 16-frame clips, or our protocol on the 3-frame-stack cache")
+    ap.add_argument("--save-last", action="store_true", help="tune: also write end-of-schedule VAL predictions")
     a = ap.parse_args()
+    if a.save_last and (a.stage != "tune" or a.split != "VAL"):
+        ap.error("--save-last is for --stage tune on VAL only")
     dev = torch.device("cuda")
     {"extract": extract, "ridge": ridge, "tune": tune}[a.stage](a, dev)
 

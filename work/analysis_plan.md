@@ -293,3 +293,36 @@ Decisions relayed through `E:\echo_project\results\claudescienceprompt.md` (entr
 **5. Wording note (mine, for the user):** entry 2's "the measured ranking depends on the checkpoint rule far more than on the architecture" is stronger than the data. The data support: the sync − BiGRU gap moves 0.23 between rules, which is larger than every single-rule sync − BiGRU gap measured (at most 0.13) and than the sync − Mamba gaps (at most 0.07).
 
 **6. Off, unchanged:** no TEST look, no cross-validation (Task 2), no encoder adaptation (Task 4).
+
+### A11 (2026-11-25 late evening, after queue 10, before any seed-3/4 R20-last or queue-12 result was read): capacity match, single-rate last weights
+Scripts: `capacity_match.py` (→ `results/capacity_match_val.json`), `equivalence.py --last` (→ `results/equivalence_val.json`). VAL, 4 clips, T = 32, seeds 0–2, seed-averaged per-video |error|, bootstrap over videos. All p values uncorrected.
+
+**1. Capacity match (A9 item 3, pre-registered; multi-rate, Huber, end-of-schedule weights).** Parameters: sync 3 layers 2,287,090; BiGRU 3 layers (tuned) 1,742,593, 5 layers (matched) 2,335,489; Mamba 2 layers (tuned) 1,729,025, 3 layers (matched) 2,167,041.
+
+| Rule | sync | BiGRU 3L | BiGRU 5L | Mamba 2L | Mamba 3L |
+|---|---|---|---|---|---|
+| R20-last | 3.930 | 4.014 | 4.028 | 3.900 | 3.906 |
+| R40-last | 4.092 | 3.996 | 3.998 | 4.020 | 4.014 |
+
+- R20-last, sync − matched BiGRU: −0.098 [−0.186, −0.008], p 0.032 (per seed −0.085 / −0.045 / −0.163). **Branch A: the matched BiGRU is still behind sync, so this is the headline with the parameter counts stated.**
+- The extra layers changed neither baseline: BiGRU 5L − 3L +0.014 (p 0.47) at R20-last, +0.002 (p 0.95) at R40-last; Mamba 3L − 2L +0.006 (p 0.74), −0.007 (p 0.79).
+- sync − matched Mamba at R20-last: +0.024 [−0.033, +0.081], p 0.41; 90% CI [−0.024, +0.073], TOST(0.10) passes. Mamba is ahead by this estimate and remains the best single model.
+- **What the headline must carry with it:** at R40-last the order reverses (sync − matched BiGRU +0.094 [−0.017, +0.205], p 0.095; sync − matched Mamba +0.079 [+0.008, +0.150], p 0.030, TOST fails). sync R20-last against the matched BiGRU's own best end-of-schedule rule (R40-last) is −0.068 [−0.145, +0.011], p 0.088: not significant.
+
+**2. Single-rate models under end-of-schedule weights (section G5; the 40-epoch runs of the 1.15M models, MSE).**
+
+| Rule | sync_fixed | sync_hr | tuned Mamba | tuned BiGRU | PanEcho Transformer |
+|---|---|---|---|---|---|
+| best epoch on VAL | 3.963 | 3.982 | 3.970 | 4.026 | 4.139 |
+| end of schedule | 4.219 | 4.181 | 4.148 | 4.172 | 4.274 (mean of the epoch logs) |
+| swing (last − best) | +0.256 | +0.200 | +0.178 | +0.146 | +0.135 |
+
+- **Equivalence to tuned Mamba does not hold under end-of-schedule weights:** +0.072 [−0.007, +0.151], p 0.072; 90% CI [+0.005, +0.137], TOST(0.10) fails (under best epoch: −0.007, 90% CI [−0.048, +0.035], passes). By branch C the interval is reported, equivalence is called "not established" for the single-rate model at that rule, and the margin is not changed.
+- **The PanEcho-Transformer win does not survive as it stands:** −0.176 [−0.264, −0.088] is best epoch against best epoch. With our end-of-schedule weights against the Transformer's best epoch (conservative, two different rules) sync_fixed is +0.080 [−0.027, +0.188], p 0.15. End of schedule against end of schedule is −0.055 as a difference of seed means, with no interval because the Transformer's end-of-schedule per-video predictions were not saved.
+- **The "state-space models decay, the GRU does not" statement holds only for the multi-rate 40-epoch Huber runs.** In the single-rate MSE runs all five models are worse at the end than at their best epoch, the BiGRU by 0.146 and the Transformer by 0.135. Part of any such swing is the optimism of picking the epoch on VAL, not late decay.
+
+**3. Queue 12 (pre-registered here, decisions on VAL only, no TEST).**
+- (a) PanEcho's Transformer retrained with the reported settings (our protocol, lr 3e-4, seeds 0–2), `panecho_probe.py --save-last`, which writes to new folders and refuses TEST. Two earlier trainings of it gave identical epoch logs, so the retrain is accepted only if its per-epoch VAL MAE log matches the reported run within 1e-4. Its result replaces the −0.055 point estimate with a paired number: sync_fixed − Transformer, end of schedule for both. Slide rule (G5): both numbers are shown with the rule each used, whichever way it comes out; the conservative +0.080 is listed as a third line.
+- (b) Capacity-matched baselines (5-layer BiGRU, 3-layer Mamba) at R20-last, seeds 3 and 4: a declared extension, decided after the 3-seed result was read. The 3-seed result stays the pre-registered one; the 5-seed numbers are reported next to it, whatever they are.
+
+**4. Off, unchanged:** no TEST look, no cross-validation (Task 2), no encoder adaptation (Task 4). R20-last stays the primary arm.

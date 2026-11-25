@@ -6,7 +6,9 @@ Two separate model families, never to be mixed in one claim:
      our protocol (panecho_tune_s3_lr0.0003, 14.19M params). 3 seeds, seed-averaged |errors|.
   B. multi-rate 3-layer Huber: sync_fx_l3s32 (2,287,090), bigru_drop1 (1,742,593), mamba_ind2 (1,729,025).
 Rules: "best" = best.pt (the epoch with the lowest VAL MAE; for PanEcho's Transformer the epoch with the lowest 4-clip VAL
-MAE), "last" = end-of-schedule EMA weights (tag last_c4; not available per video for the PanEcho Transformer).
+MAE), "last" = end-of-schedule EMA weights (tag last_c4; for the PanEcho Transformer the retrained runs
+panecho_tune_s3_lr0.0003_rerun_last when present, used only if their epoch log equals the reported run's). "mixed" = our
+models' end-of-schedule weights against the Transformer's best epoch (two different rules, conservative for our models).
 TOST at +-0.10: 90% CI of the seed-averaged paired difference inside the margin. Writes results/equivalence_val.json.
 Usage: equivalence.py [--last] (--last also reads the end-of-schedule predictions when present)
 """
@@ -26,6 +28,7 @@ A = {"sync_fixed": "pe3_sync_novol_fixed_ema", "sync_hr": "pe3_sync_novol_ema", 
 B = {"sync": "sync_fx_l3s32", "bigru": "bigru_drop1", "mamba": "mamba_ind2"}
 SEEDS = (0, 1, 2)
 MARGIN = 0.10
+TF_LAST = "panecho_tune_s3_lr0.0003_rerun_last"
 
 
 def ci90(d):
@@ -33,21 +36,41 @@ def ci90(d):
     return [float(x) for x in np.percentile(d[idx].mean(1), [5, 95])]
 
 
+def tf_log(name):
+    return [x["val_MAE"] for x in json.load(open(config.RESULTS / name / "eval_VAL.json"))["log"]]
+
+
+def same_training(s):
+    """The retrained Transformer reproduces the reported run: max abs difference of the per-epoch VAL MAE logs."""
+    a, b = tf_log(f"{A['panecho_tf']}_s{s}"), tf_log(f"{TF_LAST}_s{s}")
+    return max(abs(x - y) for x, y in zip(a, b)) if len(a) == len(b) else float("inf")
+
+
 def family_a(rule, out):
     tag = "" if rule == "best" else "last_c4"
     e, mae = {}, {}
     for m, base in A.items():
-        if m == "panecho_tf" and rule == "last":
-            continue
         try:
-            es = [np.abs(np.subtract(*preds(f"{base}_s{s}", [tag]))) for s in SEEDS]
+            if m == "panecho_tf" and rule == "last":
+                dev = [same_training(s) for s in SEEDS]
+                out["panecho_tf_rerun_max_log_diff"] = dev
+                print("panecho_tf rerun vs reported run, max |VAL MAE log difference| per seed: " + " ".join(f"{x:.2e}" for x in dev))
+                if max(dev) > 1e-4:
+                    print("   not the reported run, panecho_tf left out of the last-weights rule")
+                    continue
+                es = [np.abs(np.subtract(*preds(f"{TF_LAST}_s{s}", [""]))) for s in SEEDS]
+            elif m == "panecho_tf":
+                es = [np.abs(np.subtract(*preds(f"{base}_s{s}", [""]))) for s in SEEDS]   # best epoch (rules best and mixed)
+            else:
+                es = [np.abs(np.subtract(*preds(f"{base}_s{s}", [tag]))) for s in SEEDS]
         except FileNotFoundError as ex:
             print(f"A {rule} {m}: missing {Path(ex.filename).parent.name}/{Path(ex.filename).name}")
             continue
         e[m], mae[m] = np.mean(es, 0), [float(x.mean()) for x in es]
     pairs = {}
     for x, y in (("sync_fixed", "mamba_tuned"), ("sync_fixed", "bigru_tuned"), ("sync_fixed", "panecho_tf"),
-                 ("sync_hr", "panecho_tf"), ("sync_fixed", "sync_hr")):
+                 ("sync_hr", "panecho_tf"), ("sync_fixed", "sync_hr"), ("mamba_tuned", "panecho_tf"),
+                 ("bigru_tuned", "panecho_tf")):
         if x in e and y in e:
             d = e[x] - e[y]
             c = ci90(d)
@@ -88,6 +111,7 @@ def main():
     family_a("best", out)
     if args.last:
         family_a("last", out)
+        family_a("mixed", out)
     S5 = (0, 1, 2, 3, 4)
     snap = ["snap0_c4", "snap1_c4", "snap2_c4"]
     family_b({"R40-best": ("ema_hub", [""], SEEDS), "R40-last": ("ema_hub", ["last_c4"], SEEDS),
@@ -103,6 +127,17 @@ def main():
     print(f"== PanEcho Transformer (VAL 4-clip, per seed best/last epoch): " +
           "  ".join(f"s{s} {v['best']:.3f}/{v['last']:.3f}" for s, v in tf.items()) +
           f"  | mean best {out['panecho_tf_curve']['best_mean']:.3f} last {out['panecho_tf_curve']['last_mean']:.3f}")
+    # swing of the single-rate models: end-of-schedule minus best epoch, seed-mean MAE (the Transformer from its epoch log)
+    if "A_last" in out:
+        sw = {m: out["A_last"]["MAE_seed_mean"][m] - out["A_best"]["MAE_seed_mean"][m]
+              for m in out["A_last"]["MAE_seed_mean"] if m != "panecho_tf"}
+        c = out["panecho_tf_curve"]
+        sw["panecho_tf"] = c["last_mean"] - c["best_mean"]
+        out["A_swing_last_minus_best"] = sw
+        d = out["A_last"]["MAE_seed_mean"]["sync_fixed"] - c["last_mean"]
+        out["A_last_sync_fixed_minus_tf_unpaired"] = d
+        print("== single-rate swing (last - best): " + "  ".join(f"{m} {v:+.3f}" for m, v in sw.items()))
+        print(f"   sync_fixed last minus Transformer last, difference of seed means (unpaired, no CI): {d:+.3f}")
     # parameters and FLOPs of the single-rate heads at T = 32, as benchmarked (results/bench_feat.json); frozen encoder excluded
     b = json.load(open(config.RESULTS / "bench_feat.json"))["models"]
     out["bench_T32"] = {m: dict(params=b[m]["params_total"], gflops=b[m]["by_T"]["32"]["fwd_gflops_per_clip"])
