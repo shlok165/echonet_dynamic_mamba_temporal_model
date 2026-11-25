@@ -77,6 +77,15 @@ def main():
     out["branch_B"] = branch_b(res["bigru"]["dMAE"], res["bigru"]["ci95"][1])
     print("  branch:", out["branch_B"])
 
+    # post hoc (A12): seeds 0-2 were seen before this arm was chosen; seeds 3, 4 were not
+    fresh = [s for s in seeds if s >= 3]
+    if fresh:
+        out["fresh_seeds_only"] = {}
+        for b in ("bigru", "mamba"):
+            r = paired(np.mean([E["sync"][s] - E[b][s] for s in fresh], 0))
+            out["fresh_seeds_only"][b] = dict(seeds=fresh, **r)
+            print(f"  fresh seeds {fresh} only, sync - {b:5s} {r['dMAE']:+.4f} 95% [{r['ci95'][0]:+.4f}, {r['ci95'][1]:+.4f}] p {r['p']:.4f}")
+
     # BiGRU penalty for being in the R20-last arm instead of its own end-of-schedule best (R40-last), same seeds 0-2
     S3 = (0, 1, 2)
     e40 = [np.abs(np.subtract(*preds(f"{MR}_{CFG['bigru']}_ema_hub_s{s}", ["last_c4"]))) for s in S3]

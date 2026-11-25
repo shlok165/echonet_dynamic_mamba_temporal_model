@@ -326,3 +326,23 @@ Scripts: `capacity_match.py` (→ `results/capacity_match_val.json`), `equivalen
 - (b) Capacity-matched baselines (5-layer BiGRU, 3-layer Mamba) at R20-last, seeds 3 and 4: a declared extension, decided after the 3-seed result was read. The 3-seed result stays the pre-registered one; the 5-seed numbers are reported next to it, whatever they are.
 
 **4. Off, unchanged:** no TEST look, no cross-validation (Task 2), no encoder adaptation (Task 4). R20-last stays the primary arm.
+
+### A12 (2026-11-25, after queue 11, before any queue-12 result was read): 5-seed R20-last, branch B2, and how branches A and B combine
+Script: `r20_primary.py` (→ `results/r20_primary_val.json`), `headline.py`. VAL, 4 clips, T = 32, Huber, end-of-schedule weights, seeds 0–4 (membership fixed in A10). p values uncorrected; the bootstrap resamples videos only, so seeds are treated as fixed.
+
+| Model | Seeds 0/1/2/3/4 | Mean | SD |
+|---|---|---|---|
+| sync, 3 layers (2,287,090) | 3.949 / 3.951 / 3.890 / 4.002 / 3.911 | 3.941 | 0.043 |
+| tuned BiGRU, 3 layers (1,742,593) | 4.046 / 3.997 / 3.998 / 4.001 / 3.977 | 4.004 | 0.025 |
+| tuned Mamba, 2 layers (1,729,025) | 3.904 / 3.900 / 3.897 / 3.937 / 3.877 | 3.903 | 0.021 |
+
+- **sync − BiGRU −0.063 [−0.139, +0.012], p 0.10** (3 seeds: −0.084, p 0.037; per seed −0.096 / −0.046 / −0.109 / +0.001 / −0.066). **Branch B2: "ahead of tuned BiGRU, not significant at 5 seeds"; the talk leads with the equivalence-to-Mamba and efficiency claims (B2 as written).**
+- Seeds 3 and 4 alone (post hoc, they had not been seen when the arm was chosen; seeds 0–2 had): sync − BiGRU −0.033 [−0.119, +0.052], p 0.46; sync − Mamba +0.050 [−0.018, +0.119], p 0.14. The 3-seed gap was partly seed luck in the seeds that informed the choice of arm.
+- **sync − Mamba +0.038 [−0.012, +0.088], p 0.12; 90% CI [−0.002, +0.079], TOST(0.10) passes** (branch C: equivalence is established at R20-last, 5 seeds). Mamba is still ahead by point estimate.
+- Ensembles, 5 members, fixed: sync 3.865, BiGRU 3.973, Mamba 3.844; sync − BiGRU −0.108 [−0.188, −0.028], p 0.007; sync − Mamba +0.021 [−0.032, +0.075], p 0.41. **Branch D not met** (not better than both baselines' ensembles): reported, no secondary slide.
+
+**Branches A and B disagree and the prompt does not say which governs.** Branch A (capacity match, 3 seeds): sync − matched BiGRU −0.098, p 0.032, "that becomes the headline". Branch B (tuned BiGRU, 5 seeds): B2. By rule F the option that makes sync look worse is taken: **B2 governs the wording; no slide calls sync significantly ahead of BiGRU.** The matched result is reported beside it with its seeds and parameter counts. Reason independent of the wording: the matched BiGRU (4.028) is the weaker of the two BiGRUs (tuned 4.014 on seeds 0–2), so beating it is a lower bar. This holds whatever the 5-seed matched numbers of queue 12 turn out to be; they are reported but do not change the headline. The alternative (headline from branch A alone) is logged and not taken.
+
+**What B2's "lead with" claims rest on, as of now.** (a) Equivalence to Mamba: passes at R20-last (5 seeds; also matched size, 3 seeds) and at CYC-snap (where sync is 0.037 worse, p 0.042); fails at R40-last and for the single-rate model under end-of-schedule weights. (b) Efficiency, only against PanEcho's Transformer, only for the single-rate model, and only best-epoch-established until queue 12a reports. (c) The checkpoint-rule finding needs neither.
+
+**Off, unchanged:** no TEST look, no cross-validation, no encoder adaptation.
