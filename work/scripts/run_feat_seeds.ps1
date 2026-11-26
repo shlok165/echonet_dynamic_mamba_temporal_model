@@ -7,7 +7,7 @@
 # (<prefix>_<name>_<tag>_s<seed>), so recipe variants never overwrite the reference runs.
 param([string]$lr = "3e-4", [string]$features = "panecho", [int]$epochs = 40, [string]$seeds = "0,1,2",
       [string]$only = "", [string]$log = "run_feat_seeds", [switch]$noeval, [string]$extra = "",
-      [string]$tag = "", [string]$aux = "", [string]$prefix = "")
+      [string]$tag = "", [string]$aux = "", [string]$prefix = "", [int]$workers = 2)
 # -File passes "a,b" as one string: split here
 $seedList = @($seeds -split ',' | ForEach-Object { [int]$_ })
 $onlyList = @(if ($only) { $only -split ',' })
@@ -56,6 +56,12 @@ $configs = [ordered]@{
     'bigru_drop1'       = @('bigru', 3, 'dropout=0.1');
     'bigru_hd3'         = @('bigru', 3, 'head_drop=0.3');
     'mamba_ind2'        = @('mamba', 2, 'expand=1,in_drop=0.2');
+    # multi-rate input (4 streams): shared-projection stream fusion with a selective gate, attention pooling, depth
+    'sync_fx_fuse'      = @('sync', 2, 'clock=fixed,conv_pad=replicate,streams=4');
+    'sync_fx_fuse_sd'   = @('sync', 2, 'clock=fixed,conv_pad=replicate,streams=4,stream_drop=0.25');
+    'sync_fx_attn'      = @('sync', 2, 'clock=fixed,conv_pad=replicate,pool=attn');
+    'sync_fx_fuse_attn' = @('sync', 2, 'clock=fixed,conv_pad=replicate,streams=4,pool=attn');
+    'sync_fx_l3s32'     = @('sync', 3, 'clock=fixed,conv_pad=replicate,d_state=32');
     'sync_noclock'      = @('sync', 2, "clock=none,$vol");
     'sync_fixed'        = @('sync', 2, "clock=fixed,$vol");
     'sync_learned'      = @('sync', 2, "clock=learned,$vol");
@@ -71,7 +77,7 @@ $configs = [ordered]@{
     'bigru_harm_range'  = @('bigru', 3, 'harm_k=16,range_k=16')
 }
 $common = @('--features', $features, '--T', '32', '--stride', '2', '--pad', 'loop', '--pool-valid', '--batch', '16',
-            '--epochs', "$epochs", '--lr', $lr, '--workers', '2', '--val-workers', '1')
+            '--epochs', "$epochs", '--lr', $lr, '--workers', "$workers", '--val-workers', '1')
 foreach ($seed in $seedList) {
     foreach ($name in $configs.Keys) {
         if ($onlyList.Count -and -not ($onlyList -contains $name)) { continue }
@@ -79,7 +85,7 @@ foreach ($seed in $seedList) {
         $run = "${prefix}_${name}${suffix}_s$seed"
         $kw = @(); if ($c[2]) { $kw = @('--temporal-kw', $c[2]) }
         Step "train_$run" { .\py.cmd scripts\train.py --run $run --temporal $c[0] --n-layers $c[1] @common --seed $seed @kw @extraList }
-        if (-not $noeval) { Step "evalVAL_$run" { .\py.cmd scripts\evaluate.py --run $run --split VAL --workers 2 } }
+        if (-not $noeval) { Step "evalVAL_$run" { .\py.cmd scripts\evaluate.py --run $run --split VAL --workers $workers } }
     }
 }
 "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] ALL DONE" | Tee-Object -Append "$logs\$log.log"

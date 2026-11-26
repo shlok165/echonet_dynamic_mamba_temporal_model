@@ -417,6 +417,34 @@ class PhasePool(nn.Module):
         return torch.cat((self.harm.amplitudes(z, w), self.range.stats(z)), -1)
 
 
+class StreamFusion(nn.Module):
+    """Multi-stream per-frame features (B, T, S * d) -> (B, T, d_out): one projection shared by the S streams, a
+    learned embedding per stream, and a per-frame softmax gate over the streams computed from each stream's projected
+    features (input-dependent selection, as in a selective SSM). Parameters ~ d * d_out instead of S * d * d_out.
+    drop: probability of hiding each stream from the gate during training (at least one stream is always kept)."""
+
+    def __init__(self, d_in, n_streams, d_out, drop=0.0):
+        super().__init__()
+        assert d_in % n_streams == 0, (d_in, n_streams)
+        self.n, self.drop = n_streams, drop
+        self.proj = nn.Linear(d_in // n_streams, d_out)
+        self.emb = nn.Parameter(torch.randn(n_streams, d_out) * 0.02)
+        self.gate = nn.Linear(d_out, 1)
+        self.last_w = None
+
+    def forward(self, f):
+        x = self.proj(f.unflatten(-1, (self.n, -1))) + self.emb               # (B, T, S, d_out)
+        g = self.gate(F.gelu(x)).squeeze(-1).float()                          # (B, T, S)
+        if self.training and self.drop > 0:
+            keep = torch.rand(g.shape[0], 1, self.n, device=g.device) >= self.drop
+            first = torch.arange(self.n, device=g.device) == 0
+            keep = keep | (~keep.any(-1, keepdim=True) & first)
+            g = g.masked_fill(~keep, float("-inf"))
+        w = g.softmax(-1)
+        self.last_w = w.detach()
+        return (w.unsqueeze(-1).to(x.dtype) * x).sum(-2)
+
+
 class FeatModel(nn.Module):
     """Frozen-encoder variant: the same temporal block, mean pool and head on cached per-frame features
     (scripts/cache_features.py); returns the same dict as EFModel (F = the cached features).
@@ -431,9 +459,13 @@ class FeatModel(nn.Module):
         # regularisers shared by every temporal block (no parameters, so state dicts are unchanged)
         self.in_drop = nn.Dropout(kw.pop("in_drop", 0.0))      # dropout on the frozen input features
         self.head_drop = nn.Dropout(kw.pop("head_drop", 0.0))  # dropout on the pooled vector
+        streams, s_drop = kw.pop("streams", 0), kw.pop("stream_drop", 0.0)
         self.grid = GridAdapter(d_in, g, gd, gp) if g else None
-        self.temporal = make_temporal(temporal, g * gd if g else d_in, d_model, n_layers, **kw)
+        self.fuse = StreamFusion(d_in, streams, d_model, s_drop) if streams else None
+        d_t = d_model if streams else (g * gd if g else d_in)
+        self.temporal = make_temporal(temporal, d_t, d_model, n_layers, **kw)
         self.phase = PhasePool(d_model, pool_k) if pool == "phase" else None
+        self.attn = nn.Linear(d_model, 1) if pool == "attn" else None          # learned attention pooling
         d_head = d_model + (self.phase.out_dim if self.phase is not None else 0)
         self.head = nn.Sequential(nn.Linear(d_head, d_model), nn.GELU(), nn.Linear(d_model, 1))
 
@@ -441,8 +473,14 @@ class FeatModel(nn.Module):
         f = video.float()
         if self.grid is not None:
             f = self.grid(f)
-        z = self.temporal(self.in_drop(f))
-        if valid is None:
+        f = self.in_drop(f)
+        z = self.temporal(self.fuse(f) if self.fuse is not None else f)
+        if self.attn is not None:
+            s = self.attn(z).squeeze(-1).float()
+            if valid is not None:
+                s = s.masked_fill(~valid.bool(), float("-inf"))
+            pooled = (s.softmax(1).unsqueeze(-1).to(z.dtype) * z).sum(1)
+        elif valid is None:
             pooled = z.mean(1)
         else:
             w = valid.to(z.dtype).unsqueeze(-1)

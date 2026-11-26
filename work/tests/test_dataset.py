@@ -8,7 +8,53 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cardiac  # noqa: E402,F401
 from cardiac import config  # noqa: E402
-from cardiac.dataset import EchoClips, clip_indices, clip_starts  # noqa: E402
+from cardiac.dataset import EchoClips, clip_indices, clip_starts, cv_folds, inner_mask  # noqa: E402
+
+
+class TestCVFolds(unittest.TestCase):
+    def test_partition(self):
+        names = np.array([f"0X{i:016X}" for i in range(7465)])
+        f = cv_folds(names, 5, 0)
+        self.assertEqual(sorted(np.bincount(f).tolist()), [1493] * 5)      # sizes differ by at most 1
+        np.testing.assert_array_equal(cv_folds(names[::-1], 5, 0), f[::-1])  # depends on IDs, not file order
+        self.assertFalse((cv_folds(names, 5, 1) == f).all())
+
+    @unittest.skipUnless(Path(config.FILELIST).exists(), "dataset absent")
+    def test_train_held_disjoint(self):
+        tr = EchoClips("TRAIN", fold=2, fold_part="train")
+        he = EchoClips("TRAIN", fold=2, fold_part="held")
+        self.assertEqual(len(tr.names) + len(he.names), 7465)
+        self.assertFalse(set(tr.names) & set(he.names))
+        with self.assertRaises(AssertionError):
+            EchoClips("VAL", fold=0)
+
+
+class TestInnerSplit(unittest.TestCase):
+    def test_mask(self):
+        names = np.array([f"0X{i:016X}" for i in range(5972)])
+        m = inner_mask(names, 0.1, 7)
+        self.assertEqual(int(m.sum()), 597)
+        np.testing.assert_array_equal(inner_mask(names[::-1], 0.1, 7), m[::-1])   # depends on IDs, not file order
+        self.assertFalse((inner_mask(names, 0.1, 8) == m).all())
+
+    @unittest.skipUnless(Path(config.FILELIST).exists(), "dataset absent")
+    def test_parts(self):
+        kw = dict(fold=2, inner_frac=0.1)
+        tr = EchoClips("TRAIN", fold_part="train", **kw)
+        inn = EchoClips("TRAIN", fold_part="inner", **kw)
+        held = EchoClips("TRAIN", fold_part="held", **kw)
+        T, I, H = set(tr.names), set(inn.names), set(held.names)
+        self.assertFalse(T & I or T & H or I & H)
+        self.assertEqual(len(T) + len(I) + len(H), 7465)
+        self.assertEqual(len(I), round(0.1 * (7465 - len(H))))
+        held2 = EchoClips("TRAIN", fold=2, fold_part="held")        # the scored fold does not depend on the inner split
+        np.testing.assert_array_equal(held.names, held2.names)
+        with self.assertRaises(ValueError):
+            EchoClips("TRAIN", fold=2, fold_part="inner")
+        with self.assertRaises(AssertionError):
+            EchoClips("VAL", inner_frac=0.1)
+        whole = EchoClips("TRAIN", inner_frac=0.1)                  # no fold: 10% of the full TRAIN split
+        self.assertEqual(len(whole.names), 7465 - round(0.1 * 7465))
 
 
 class TestClipIndices(unittest.TestCase):

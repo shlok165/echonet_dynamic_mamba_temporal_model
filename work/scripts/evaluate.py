@@ -37,13 +37,21 @@ from cardiac.panecho import PanEchoEFModel  # noqa: E402
 GiB = 1024 ** 3
 
 
-def load_model(run, dev, override=None):
-    """override: dict merged into the run's temporal_kw (inference-only options, e.g. min_clock_T)."""
-    ck = torch.load(config.RUNS / run / "best.pt", map_location="cpu", weights_only=False)
+def load_model(run, dev, override=None, ckpt="best"):
+    """override: dict merged into the run's temporal_kw (inference-only options, e.g. min_clock_T).
+    ckpt: "best" (best.pt, lowest VAL MAE during training), "last" (end of schedule: the EMA weights of last.pt when
+    the run used EMA, else its raw weights), or the stem of another checkpoint in the run dir (e.g. snap0)."""
+    ck = torch.load(config.RUNS / run / f"{ckpt}.pt", map_location="cpu", weights_only=False)
+    if ckpt == "last" and "ema" in ck:      # AveragedModel state: "module.<name>" + "n_averaged"
+        ck["model"] = {k[len("module."):]: v for k, v in ck["ema"].items() if k.startswith("module.")}
     a = ck["args"]
     kw = {**json.loads(a["temporal_kw"]), **(override or {})}
     if a.get("features"):
-        d_in = ck["model"].get("grid.proj.weight", ck["model"]["temporal.inp.weight"]).shape[1]
+        sd = ck["model"]
+        if "fuse.proj.weight" in sd:      # stream fusion: one projection shared by kw["streams"] streams
+            d_in = sd["fuse.proj.weight"].shape[1] * kw["streams"]
+        else:
+            d_in = sd.get("grid.proj.weight", sd["temporal.inp.weight"]).shape[1]
         model = FeatModel(a["temporal"], d_in, d_model=a["d_model"], n_layers=a["n_layers"], temporal_kw=kw)
     elif a.get("panecho_tune"):
         model = PanEchoEFModel(a["temporal"], d_model=a["d_model"], n_layers=a["n_layers"], temporal_kw=kw,
@@ -61,7 +69,11 @@ def load_model(run, dev, override=None):
 
 def make_clips(a, split, **kw):
     """The run's dataset: decoded frames, its cached frozen features (args "features"), or PanEcho's
-    3-frame-stack images (args "panecho_tune")."""
+    3-frame-stack images (args "panecho_tune"). split "CVHELD": the TRAIN fold a CV run held out (args "fold")."""
+    if split == "CVHELD":
+        assert a.get("fold") is not None, "CVHELD needs a run trained with --fold"
+        split = "TRAIN"
+        kw.update(fold=a["fold"], n_folds=a["n_folds"], fold_seed=a["fold_seed"], fold_part="held")
     if a.get("features"):
         aux = [config.feat_dir(n) for n in a["aux_features"].split("+")] if a.get("aux_features") else None
         return FeatClips(split, config.feat_dir(a["features"]), aux_dir=aux, **kw)
@@ -218,32 +230,45 @@ def main():
     ap.add_argument("--probe-train-frac", type=float, default=0.3)
     ap.add_argument("--lams", nargs="+", type=float, default=[1e-3, 1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5, 1e6])
     ap.add_argument("--probe-only", action="store_true", help="skip the T sweep, (re)run only the probe")
-    ap.add_argument("--split", default="TEST", choices=["TEST", "VAL"], help="VAL = development evaluation")
+    ap.add_argument("--split", default="TEST", choices=["TEST", "VAL", "CVHELD"],
+                    help="VAL = development evaluation; CVHELD = the held-out TRAIN fold of a --fold run")
     ap.add_argument("--temporal-override", default="", help="inference-only temporal options, e.g. min_clock_T=24")
     ap.add_argument("--tag", default="", help="suffix for the output files")
     ap.add_argument("--clip-mode", default="even", choices=["even", "phase"],
                     help="phase: clips one whole-video cardiac period apart, at the same phase (features only)")
     ap.add_argument("--warp", type=float, default=1.0, help="time-warp factor of the clips (features only)")
+    ap.add_argument("--ckpt", default="best", help="best | last (end-of-schedule EMA weights) | snap<i> (cycle snapshot)")
+    ap.add_argument("--fast", action="store_true",
+                    help="EF metrics and predictions only: no shuffled pass, figures, smoothness or probe")
     args = ap.parse_args()
     from train import parse_kw
     override = parse_kw(args.temporal_override) if args.temporal_override else None
     suffix = ("" if args.split == "TEST" else f"_{args.split}") + (f"_{args.tag}" if args.tag else "")
     dev = torch.device("cuda")
-    model, a, epoch = load_model(args.run, dev, override)
+    model, a, epoch = load_model(args.run, dev, override, args.ckpt)
     out_dir = config.RESULTS / args.run
     out_dir.mkdir(parents=True, exist_ok=True)
     res = {"run": args.run, "best_epoch": epoch, "train_args": a, "n_clips": args.n_clips,
            "params_total": count_params(model), "params_temporal": count_params(model.temporal), "by_T": {}}
     res["split"] = args.split
     res["temporal_override"] = override
+    res["ckpt"] = args.ckpt
     out_json = out_dir / f"eval{suffix}.json"
     if args.probe_only and out_json.exists():
         res = json.loads(out_json.read_text())
     for T in ([] if args.probe_only else args.Ts):
         t0 = time.perf_counter()
         extra = {"clip_mode": args.clip_mode, "warp": args.warp} if a.get("features") else {}
-        r = run_pass(model, a, dev, args.split, T, "multi", args.n_clips, keep_Z=True, workers=args.workers, **extra)
+        r = run_pass(model, a, dev, args.split, T, "multi", args.n_clips, keep_Z=not args.fast, workers=args.workers,
+                     **extra)
         ef, ym, pm = ef_block(r)
+        if args.fast:
+            np.savez_compressed(out_dir / f"{args.split.lower()}_preds_T{T}{('_' + args.tag) if args.tag else ''}.npz",
+                                names=r["names"], vid=r["vid"], clip=r["clip"], pred=r["pred"], ef=r["ef"])
+            res["by_T"][T] = {"ef": ef, "eval_wall_s": time.perf_counter() - t0}
+            print(f"T={T}: MAE {ef['MAE']:.3f} RMSE {ef['RMSE']:.3f} R2 {ef['R2']:.3f}", flush=True)
+            out_json.write_text(json.dumps(res, indent=1, default=float))
+            continue
         n_videos = len(np.unique(r["vid"]))
         first_frame = r["frame_idx"][:, 0]
         n_starts = {v: len(np.unique(first_frame[r["vid"] == v])) for v in np.unique(r["vid"])}
@@ -275,6 +300,9 @@ def main():
               f"{efs['MAE']:.3f} | cos {rec['cosine_smoothness']:.4f} | EF sd {rec['ef_std_across_clips']['mean_std']:.3f}",
               flush=True)
         out_json.write_text(json.dumps(res, indent=1, default=float))
+    if args.fast:
+        print("wrote", out_json)
+        return
     res["probe"] = {}
     for T in (args.probe_Ts or [a["T"]]):
         res["probe"][T] = {f: probe(model, a, dev, T, args, f) for f in ("Z", "F")}

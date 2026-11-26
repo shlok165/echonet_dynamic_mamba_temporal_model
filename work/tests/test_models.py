@@ -166,6 +166,34 @@ class TestPhasePool(unittest.TestCase):
             self.assertIsNotNone(m.phase.range.proj.weight.grad, kind)
 
 
+class TestStreamFusionAndAttnPool(unittest.TestCase):
+    def test_shapes_gate_and_masking(self):
+        from cardiac.models import FeatModel
+        torch.manual_seed(0)
+        m = FeatModel("sync", 4 * 48, 32, 2, {"clock": "fixed", "streams": 4, "stream_drop": 0.5, "pool": "attn"})
+        x = torch.randn(3, 20, 4 * 48)
+        valid = torch.ones(3, 20, dtype=torch.bool)
+        valid[0, 12:] = False
+        with torch.no_grad():
+            out = m.eval()(x, valid)
+            self.assertEqual(out["ef"].shape, (3,))
+            w = m.fuse.last_w
+            self.assertEqual(w.shape, (3, 20, 4))
+            self.assertTrue(torch.allclose(w.sum(-1), torch.ones(3, 20)))
+            # padded frames do not enter the attention pool (per-frame block, so nothing else mixes them in)
+            mi = FeatModel("identity", 4 * 48, 32, 1, {"streams": 4, "pool": "attn"}).eval()
+            x2 = x.clone()
+            x2[0, 12:] = 100.0
+            self.assertTrue(torch.allclose(mi(x, valid)["ef"][0], mi(x2, valid)["ef"][0], atol=1e-5))
+            m.train()
+            for _ in range(5):
+                m(x, valid)
+                self.assertFalse(torch.isnan(m.fuse.last_w).any())
+        # fusion shares one projection across streams: fewer parameters than the concatenated input
+        n = lambda mod: sum(p.numel() for p in mod.parameters())  # noqa: E731
+        self.assertLess(n(m), n(FeatModel("sync", 4 * 48, 32, 2, {"clock": "fixed"})) + 4 * 48 * 32)
+
+
 class TestDropoutOptions(unittest.TestCase):
     def test_same_state_dict_and_eval_identity(self):
         from cardiac.models import FeatModel

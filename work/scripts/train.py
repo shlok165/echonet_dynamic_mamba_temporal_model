@@ -59,12 +59,19 @@ def get_args(argv=None):
     ap.add_argument("--aug-copies", type=int, default=0,
                     help="with --features: each training clip reads its features from the original cache or one of "
                          "feats_<features>_aug1..N (pixel-augmented copies, cache_features.py --aug k), uniformly")
+    ap.add_argument("--speed-strides", default=None,
+                    help="with --features: comma-separated frame strides, one drawn per training clip (e.g. 1,2,3); "
+                         "validation and evaluation keep --stride")
     ap.add_argument("--panecho-tune", type=int, default=0,
                     help="fine-tune the PanEcho encoder (cardiac/panecho.py) on 3-frame-stack clips with its last N "
                          "ConvNeXt blocks trainable (3 = stage 4)")
     ap.add_argument("--init-from", default=None,
                     help="warm-start the temporal block and head from runs/<run>/best.pt (a frozen-feature run "
                          "with the same temporal configuration)")
+    ap.add_argument("--init-block", default=None,
+                    help="initialise the temporal block (and stream fusion / grid adapter) from a "
+                         "scripts/pretrain_mfm.py checkpoint (pretrain.pt); the EF head starts from scratch. The "
+                         "checkpoint must use the same block, features, T/stride/pad and fold/inner split")
     ap.add_argument("--enc-lr", type=float, default=None, help="lr of the trainable encoder layers (default: --lr)")
     # optimisation
     ap.add_argument("--epochs", type=int, default=20)
@@ -76,6 +83,17 @@ def get_args(argv=None):
     ap.add_argument("--loss", default="mse", choices=["mse", "l1", "huber"],
                     help="EF regression loss on standardised EF (huber: --huber-delta, in EF SDs)")
     ap.add_argument("--huber-delta", type=float, default=0.25)
+    ap.add_argument("--val-every", type=int, default=1, help="VAL every k epochs and at the end (0 = end only)")
+    ap.add_argument("--fold", type=int, default=None, help="CV inside TRAIN: hold out this fold (0..n_folds-1)")
+    ap.add_argument("--n-folds", type=int, default=5)
+    ap.add_argument("--fold-seed", type=int, default=0)
+    ap.add_argument("--inner-frac", type=float, default=0.0,
+                    help="hold out this fraction of the training videos (seeded by --fold-seed and --fold, the same "
+                         "for every model and seed) as an inner selection set; it is evaluated every --val-every "
+                         "epochs and the epoch with the lowest inner MAE is saved as best_inner.pt (analysis_plan A7)")
+    ap.add_argument("--cycles", type=int, default=1,
+                    help="cyclic cosine with this many equal cycles; saves the (EMA) weights at each cycle end as snap<i>.pt")
+    ap.add_argument("--mixup", type=float, default=0.0, help="Beta(a,a) clip mixup on features and EF (0 = off)")
     ap.add_argument("--ema", type=float, default=0.0,
                     help="EMA decay of the weights per optimiser step (0 = off); validation, best.pt and so "
                          "evaluate.py then use the EMA weights")
@@ -193,10 +211,21 @@ def main(argv=None):
     if args.aug_copies:
         assert args.features, "--aug-copies needs --features"
         alt = dict(alt_dirs=[config.feat_dir(f"{args.features}_aug{k}") for k in range(1, args.aug_copies + 1)])
+    if args.speed_strides:
+        assert args.features, "--speed-strides needs --features"
+        alt["speed_strides"] = [int(s) for s in args.speed_strides.replace("/", ",").split(",")]  # 1/2/3 in queues
+    if args.fold is not None:   # CV inside TRAIN: train on the other folds; the held-out fold is predicted by evaluate.py
+        alt.update(fold=args.fold, n_folds=args.n_folds, fold_seed=args.fold_seed, fold_part="train")
+    inner_kw = dict(fold=args.fold, n_folds=args.n_folds, fold_seed=args.fold_seed, fold_part="inner",
+                    inner_frac=args.inner_frac)
+    if args.inner_frac:
+        alt.update(inner_frac=args.inner_frac, fold_seed=args.fold_seed)
     train_ds = Clips("TRAIN", mode="random", augment=args.augment, aug=args.aug, subset_frac=args.subset_frac,
                      subset_seed=args.subset_seed, max_videos=args.max_videos, **common, **alt)
     train_ds.sample_seed = args.seed
     val_ds = Clips("VAL", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common)
+    inner_ds = (Clips("TRAIN", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common, **inner_kw)
+                if args.inner_frac else None)
     sampler = EpochSampler(len(train_ds), seed=args.seed)
     lkw = dict(num_workers=args.workers, pin_memory=True, persistent_workers=args.workers > 0,
                prefetch_factor=2 if args.workers > 0 else None)
@@ -205,6 +234,8 @@ def main(argv=None):
     # cost ~40 s); speed only, results are unaffected
     val_dl = DataLoader(val_ds, batch_size=args.batch, shuffle=False, num_workers=args.val_workers,
                         pin_memory=True, persistent_workers=args.val_workers > 0)
+    inner_dl = (DataLoader(inner_ds, batch_size=args.batch, shuffle=False, num_workers=args.val_workers,
+                           pin_memory=True, persistent_workers=args.val_workers > 0) if inner_ds is not None else None)
 
     if args.features:
         d_in = int(train_ds[0]["video"].shape[-1])
@@ -227,6 +258,13 @@ def main(argv=None):
         if r.unexpected_keys or any(not k.startswith("tuned.") for k in r.missing_keys):
             raise ValueError(f"--init-from {args.init_from}: unexpected {r.unexpected_keys}, missing {r.missing_keys}")
         print(f"warm start from {args.init_from} (epoch {src['epoch']}, val MAE {src['val']['MAE']:.3f})")
+    if args.init_block and not (run_dir / "last.pt").exists():
+        from cardiac.mfm import load_block   # checks model, input and fold/inner split match, then loads the block
+        assert not args.init_from, "--init-block and --init-from are exclusive"
+        src = torch.load(args.init_block, map_location=dev, weights_only=False)
+        load_block(model, src, args)
+        print(f"block initialised from {args.init_block} (MFM epoch {src['epoch']}, loss {src['loss']:.4f}); "
+              f"head from scratch")
     enc_params = list(model.tuned.parameters()) if args.panecho_tune else []
     enc_ids = {id(p) for p in enc_params}
     groups = [{"params": [p for p in model.parameters() if p.requires_grad and id(p) not in enc_ids]}]
@@ -242,9 +280,15 @@ def main(argv=None):
     n_batches = len(train_dl) if args.max_train_batches is None else min(len(train_dl), args.max_train_batches)
     steps_per_epoch = math.ceil(n_batches / args.accum)
     total_steps = args.epochs * steps_per_epoch
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(total_steps, int(args.warmup_frac * total_steps)))
+    if args.cycles > 1:   # cyclic cosine (snapshot ensembling): warm-up once, then `cycles` equal cosine-to-zero cycles
+        assert args.epochs % args.cycles == 0, (args.epochs, args.cycles)
+        cyc = (args.epochs // args.cycles) * steps_per_epoch
+        one = lr_lambda(cyc, int(args.warmup_frac * cyc))
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: one(s) if s < cyc else lr_lambda(cyc, 0)(s % cyc))
+    else:
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(total_steps, int(args.warmup_frac * total_steps)))
 
-    start_epoch, best = 0, float("inf")
+    start_epoch, best, best_inner = 0, float("inf"), float("inf")
     last = run_dir / "last.pt"
     if last.exists():
         ck = torch.load(last, map_location=dev, weights_only=False)
@@ -256,13 +300,14 @@ def main(argv=None):
         sched.load_state_dict(ck["sched"])
         if ema is not None:
             ema.load_state_dict(ck["ema"])
-        start_epoch, best = ck["epoch"] + 1, ck["best"]
+        start_epoch, best, best_inner = ck["epoch"] + 1, ck["best"], ck.get("best_inner", float("inf"))
         print(f"resumed from epoch {ck['epoch']}")
     else:
         (run_dir / "args.json").write_text(json.dumps(vars(args), indent=1))
         info = {"params_total": count_params(model), "params_temporal": count_params(model.temporal),
                 "params_trainable": sum(p.numel() for p in model.parameters() if p.requires_grad),
-                "n_train": len(train_ds), "n_val_videos": len(val_ds.names), "cap_gib": cap / GiB}
+                "n_train": len(train_ds), "n_val_videos": len(val_ds.names), "cap_gib": cap / GiB,
+                "n_inner_videos": len(inner_ds.names) if inner_ds is not None else 0}
         (run_dir / "info.json").write_text(json.dumps(info, indent=1))
         print(json.dumps(info))
 
@@ -279,6 +324,14 @@ def main(argv=None):
             data_wait += time.perf_counter() - t_data
             b = to_dev(b, dev)
             y = (b["ef"] - config.EF_MEAN) / config.EF_STD
+            if args.mixup > 0:  # mixup of whole clips (features + EF label), one lambda per sample
+                lam = torch.distributions.Beta(args.mixup, args.mixup).sample((y.shape[0],)).to(dev)
+                lam = torch.maximum(lam, 1 - lam)        # the first clip dominates
+                perm = torch.randperm(y.shape[0], device=dev)
+                lv = lam.view(-1, *([1] * (b["video"].dim() - 1))).to(b["video"].dtype)
+                b["video"] = lv * b["video"] + (1 - lv) * b["video"][perm]
+                b["valid"] = b["valid"] | b["valid"][perm]
+                y = lam * y + (1 - lam) * y[perm]
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 out = model(b["video"], b["valid"] if args.pool_valid else None)
             loss = ef_loss(out["ef"].float(), y, args)
@@ -298,20 +351,32 @@ def main(argv=None):
         peak = torch.cuda.max_memory_allocated() / GiB
         t1 = time.perf_counter()
         eval_model = ema.module if ema is not None else model
-        val = evaluate(eval_model, val_dl, dev, args.pool_valid)
+        # --val-every k: VAL only every k-th epoch and at the end (k = 0: only at the end). With the end-of-schedule
+        # checkpoint rule VAL is for logging only, and skipping it saves ~45% of the epoch time.
+        do_val = epoch + 1 == args.epochs or (args.val_every > 0 and (epoch + 1) % args.val_every == 0)
+        val = evaluate(eval_model, val_dl, dev, args.pool_valid) if do_val else {}
+        inner = evaluate(eval_model, inner_dl, dev, args.pool_valid) if do_val and inner_dl is not None else {}
         rec = {"epoch": epoch, "train_loss": float(np.mean(losses)), "lr": sched.get_last_lr()[0],
                "train_time_s": train_time, "data_wait_s": data_wait, "val_time_s": time.perf_counter() - t1,
-               "peak_gib": peak, **{f"val_{k}": v for k, v in val.items()}}
-        is_best = val["MAE"] < best
-        best = min(best, val["MAE"])
+               "peak_gib": peak, **{f"val_{k}": v for k, v in val.items()}, **{f"inner_{k}": v for k, v in inner.items()}}
+        is_best = do_val and val["MAE"] < best
+        best = min(best, val["MAE"]) if do_val else best
+        is_best_inner = bool(inner) and inner["MAE"] < best_inner
+        best_inner = min(best_inner, inner["MAE"]) if inner else best_inner
         ck = {"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
-              "epoch": epoch, "best": best, "args": vars(args)}
+              "epoch": epoch, "best": best, "best_inner": best_inner, "args": vars(args)}
         if ema is not None:
             ck["ema"] = ema.state_dict()
         save_atomic(ck, last)
         if is_best:
             save_atomic({"model": eval_model.state_dict(), "epoch": epoch, "val": val, "args": vars(args)},
                         run_dir / "best.pt")
+        if is_best_inner:
+            save_atomic({"model": eval_model.state_dict(), "epoch": epoch, "val": val, "inner": inner, "args": vars(args)},
+                        run_dir / "best_inner.pt")
+        if args.cycles > 1 and (epoch + 1) % (args.epochs // args.cycles) == 0:   # end of a cycle: lr is ~0
+            save_atomic({"model": eval_model.state_dict(), "epoch": epoch, "val": val, "args": vars(args)},
+                        run_dir / f"snap{(epoch + 1) // (args.epochs // args.cycles) - 1}.pt")
         with open(run_dir / "log.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
         print(json.dumps(rec), flush=True)

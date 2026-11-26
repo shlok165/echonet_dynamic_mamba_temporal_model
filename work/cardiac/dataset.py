@@ -125,12 +125,36 @@ def _stable_seed(*parts) -> int:
     return zlib.crc32("|".join(map(str, parts)).encode()) & 0x7FFFFFFF
 
 
+def cv_folds(names, n_folds: int = 5, seed: int = 0):
+    """Fold index of each video for k-fold CV: a seeded permutation of the sorted video IDs, dealt round-robin, so
+    the assignment depends only on the set of IDs (not on file order) and the folds differ in size by at most 1."""
+    names = np.asarray(names)
+    order = np.argsort(names, kind="stable")
+    perm = np.random.default_rng(seed).permutation(len(names))
+    f = np.empty(len(names), np.int64)
+    f[order[perm]] = np.arange(len(names)) % n_folds
+    return f
+
+
+def inner_mask(names, frac: float, seed: int):
+    """Boolean mask of the inner selection set: a seeded sample of round(frac * n) of the videos, drawn from the sorted
+    IDs, so it depends on the set of IDs only (not on file order)."""
+    names = np.asarray(names)
+    order = np.argsort(names, kind="stable")
+    k = int(round(frac * len(names)))
+    m = np.zeros(len(names), bool)
+    m[order[np.random.default_rng(seed).permutation(len(names))[:k]]] = True
+    return m
+
+
 class EchoClips(Dataset):
     def __init__(self, split: str, T: int = 32, stride: int = 2, pad: str = "loop",
                  mode: str = "random", n_clips: int = 1, frame_order: str = "normal",
                  order_seed: int = 0, augment: bool = False, pad_px: int = 12, aug: str = "basic",
                  subset_frac: float | None = None, subset_seed: int = 0,
                  require_tracings: bool = False, max_videos: int | None = None,
+                 fold: int | None = None, n_folds: int = 5, fold_seed: int = 0, fold_part: str = "train",
+                 inner_frac: float = 0.0,
                  filelist: str | Path = config.FILELIST, video_dir: str | Path = config.VIDEO_DIR,
                  ed_es_csv: str | Path = config.ED_ES_CSV):
         split = split.upper()
@@ -156,6 +180,17 @@ class EchoClips(Dataset):
             fl["ES"] = np.nan
         if require_tracings:
             fl = fl[fl.ED.notna()].reset_index(drop=True)
+        if fold is not None:      # k-fold CV inside TRAIN (analysis_plan.md A1): VAL / TEST are never folded
+            assert split == "TRAIN" and fold_part in ("train", "held", "inner") and 0 <= fold < n_folds
+            f = cv_folds(fl.FileName.to_numpy().astype(str), n_folds, fold_seed)
+            fl = fl[(f == fold) if fold_part == "held" else (f != fold)].reset_index(drop=True)
+        if inner_frac > 0 and fold_part != "held":   # inner selection set carved from the training videos (A7)
+            assert split == "TRAIN" and 0 < inner_frac < 1 and fold_part in ("train", "inner")
+            m = inner_mask(fl.FileName.to_numpy().astype(str), inner_frac,
+                           _stable_seed("inner", fold_seed, -1 if fold is None else fold))
+            fl = fl[m if fold_part == "inner" else ~m].reset_index(drop=True)
+        elif fold_part == "inner":
+            raise ValueError("fold_part='inner' needs inner_frac > 0")
         if subset_frac is not None and subset_frac < 1.0:
             rng = np.random.default_rng(subset_seed)
             keep = np.sort(rng.choice(len(fl), size=int(round(subset_frac * len(fl))), replace=False))
@@ -272,7 +307,7 @@ class FeatClips(EchoClips):
 
     def __init__(self, split: str, feat_dir: str | Path, clip_mode: str = "even", warp: float = 1.0,
                  hr_csv: str | Path | None = None, aux_dir: str | Path | None = None,
-                 alt_dirs: list | None = None, **kw):
+                 alt_dirs: list | None = None, speed_strides: list | None = None, **kw):
         """clip_mode (mode="multi" only): "even" = evenly spaced starts; "phase" = starts one whole-video
         cardiac period apart, beginning at the same phase of the cycle (period from hr_csv =
         results/hr_reference.csv, phase from the first principal component of the video's features; both
@@ -292,6 +327,10 @@ class FeatClips(EchoClips):
             assert (n_alt == self.n_frames).all(), f"{d}: frame counts differ from {feat_dir}"
         assert clip_mode in ("even", "phase")
         self.clip_mode, self.warp = clip_mode, float(warp)
+        # speed_strides (random mode only): each training clip takes every s-th frame, s drawn uniformly from the
+        # list (cached frames only, no interpolation), so the model sees the heart at varied apparent rates
+        self.speed_strides = [int(s) for s in (speed_strides or [])]
+        assert not self.speed_strides or self.mode == "random", "speed augmentation is for training clips only"
         # aux_dir: a sliding-window video-encoder cache (scripts/cache_echoprime.py); every clip frame t gets the
         # embedding of the window centred nearest it (window w covers frames hop*w ... hop*w + 31) appended
         # aux_dir may also be a list; a cache without a "hop" column is per-frame (cache_features.py) and is
@@ -351,13 +390,22 @@ class FeatClips(EchoClips):
         v, k = divmod(i, self.n_clips)
         rng = (np.random.default_rng(_stable_seed("item", self.sample_seed, epoch, i))
                if self.mode == "random" else None)
-        start = self._start(v, k, rng)
+        stride = self.stride
+        if getattr(self, "speed_strides", None):
+            n = int(self.n_frames[v])
+            stride = int(self.speed_strides[int(rng.integers(len(self.speed_strides)))])
+            start = int(rng.integers(max(1, n - ((self.T - 1) * stride + 1) + 1)))
+        else:
+            start = self._start(v, k, rng)
         order = np.arange(self.T)
         if self.frame_order == "shuffle":
             order = np.random.default_rng(_stable_seed(self.order_seed, self.names[v], k)).permutation(self.T)
         elif self.frame_order == "reverse":
             order = order[::-1].copy()
-        if self.warp != 1.0:
+        if getattr(self, "speed_strides", None):
+            idx, valid, eff_stride = clip_indices(int(self.n_frames[v]), self.T, stride, start, self.pad)
+            feats = np.load(f"{self.feat_dir}/{self.names[v]}.npy", mmap_mode="r")[idx]
+        elif self.warp != 1.0:
             feats, idx, valid = self._warped(v, start)
             feats, idx, valid, eff_stride = feats[order], idx[order], valid[order], self.stride
         else:
