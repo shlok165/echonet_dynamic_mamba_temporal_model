@@ -199,7 +199,7 @@ def main():
 
     # ---- A MAE tables
     D.p("## 1. MAE by model and rule (multi-rate, Huber, seed means)", "",
-        "Seeds 0–2 for all rows; R20-last and CYC-snap also have 5 seeds (0–4, pre-registered), in section 3.", "")
+        "Seeds 0–2 for all rows; R20-last and CYC-snap also have 5 seeds (0–4, in section 3); the seed count was fixed before seeds 3–4 ran, but R20-last itself is a late amendment (A10), chosen after seeing seeds 0–2 of all five rules.", "")
     rows = []
     for m in ("sync", "bigru", "mamba"):
         for r in R:
@@ -340,7 +340,7 @@ def main():
                 rows.append((nm(m), MRI, HUB, R["R20-last"][2], R["R20-last"][3], sl, n, f"{q['MAE_mean'][m]:.3f}", "/".join(f"{x:.3f}" for x in q["MAE_per_seed"][m]), f"{q['MAE_sd'][m]:.3f}"))
         D.table(["Model (params)", "Input", "Loss", "Schedule", "Checkpoint rule", "Seeds", "n", "MAE (seed mean)", "Per seed", "SD over seeds"], rows)
         rows = []
-        for what, key in (("5 seeds (0–4), as in section 3", OLD5), (f"**{K10} seeds ({lab10}), the pre-registered analysis**", ALL10), ("seeds 5–9 only (never seen before)", NEW5)):
+        for what, key in (("5 seeds (0–4), as in section 3", OLD5), (f"**{K10} seeds ({lab10}), analysis fixed in advance (A14)**", ALL10), ("seeds 5–9 only (never seen before)", NEW5)):
             q = T10[key]
             for b in ("bigru", "mamba"):
                 x = q[f"sync_minus_{b}"]

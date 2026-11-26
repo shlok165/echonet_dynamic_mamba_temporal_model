@@ -53,7 +53,12 @@ def cardiac_clock(x, min_period: float = 6.0, max_period: float = 48.0, n_grid: 
     peak was the 2nd harmonic). No parameters, no labels, no gradient.
     Defaults chosen on VAL videos only (scripts/check_clock.py): on 1-2-beat clips, detrending and a
     Hann window remove/blur the fundamental and cause octave errors; the plain periodogram of the
-    fundamental was best (median error ~5% against whole-video periods), octave correction hurt.
+    fundamental was best, octave correction hurt. Clip-level error of these defaults on 300 VAL clips
+    (T 32, stride 2) against the whole-video pixel period: median 4.0% on pixels, 4.8% on ImageNet
+    ResNet-18 features, 4.9% on trained ResNet-18 features; 66-71% of clips within 10%; 6-9% octave
+    errors (results/clock_check.json). Not re-measured at clip level on the PanEcho features. The 0.7%
+    median of scripts/hr_reference.py is a different quantity: agreement between two whole-video
+    (3-5 beat) periods, PanEcho features vs pixels, with 4.7% octave disagreements.
     Returns (omega (B,), peakiness (B,) = peak / mean of the summed spectrum).
     """
     x = x.float()

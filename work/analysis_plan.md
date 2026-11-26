@@ -385,3 +385,77 @@ Script: `r20_seeds10.py --final` (run once by queue 13 at 06:50 → `results/r20
 - sync − tuned Mamba: 10 seeds +0.040, 90% CI [+0.001, +0.080], TOST ±0.10 passes. MAE sync 3.938, BiGRU 4.013, Mamba 3.898.
 - 10-member ensembles: sync 3.855, BiGRU 3.978, Mamba 3.830; sync − BiGRU −0.123 (p 0.003), sync − Mamba +0.024 (p 0.330). Branch D not met.
 - Standard error from videos 0.038, from seeds 0.011, as projected in item 3. Seeds 5–9 are new seeds on the same videos.
+
+### A17 (2026-11-26 12:45, before any post-talk run): post-talk plan, measuring instrument, masked-feature-pretraining prediction
+User decisions of 2026-11-26 (Entry 9 accepted in full; reply in `claudecoderesponse.md` Entry 10). Nothing below runs before the talk. TEST, cross-validation runs, encoder adaptation and any GPU run stay off until then.
+
+**1. Wording.** R20-last is a late amendment (A10), chosen after seeing seeds 0–2 of all five rules. It is never called pre-registered. What was fixed in advance: the seed counts (A8, A10), the 10-seed analysis (A14) and the efficiency rule (A13).
+
+**2. Measuring instrument for anything new: cross-validation inside TRAIN, by default, not as an option.** VAL has been used for dozens of decisions and is spent; from now on VAL numbers are descriptive only.
+- **Folds and splits:**
+  - 5 folds of the 7465 TRAIN videos (`cardiac.dataset.cv_folds`, fold seed 0); each run holds out one fold.
+  - An inner selection set of 10% of the training folds (`--inner-frac 0.1`, A7) gives `best_inner.pt`.
+- **Recipe (locked):**
+  - multi-rate input, Huber δ 0.25, AdamW 1e-3, weight decay 1e-4, EMA 0.999, batch 16, 40-epoch cosine, 4 clips at evaluation.
+  - Two seeds per fold (A7), i.e. 10 training runs per arm.
+- **Two readings of every run on its held-out fold:**
+  - the inner-selected epoch (primary, as in A7);
+  - the end-of-schedule weights (`last.pt`).
+- **Statistics:**
+  - per-video |error| averaged over the two seeds; each of the 7465 videos is predicted once per seed;
+  - paired bootstrap over videos (10,000 resamples, seed 0); TOST ±0.10 for any equivalence statement.
+  - Projected precision, to be checked: video SE of a paired gap about 0.038 × √(1288 / 7465) ≈ 0.016.
+- **Claims against another block need capacity-matched baselines in the same CV.**
+- **TEST is looked at once,** at the end of the post-talk programme, for the final configuration only, declared as the second look. Analysis code: `scripts/cv_compare.py` (written before any CV result; not yet committed).
+
+**3. Order of the post-talk work (Entry 9, accepted):**
+1. Masked feature pretraining of the block (item 4).
+2. Cheap checks: final-state readout; trapezoidal discretisation of Δt.
+3. Gated DeltaNet, only with its prediction written here before its first run.
+4. EchoCardMAE, blocked until its licence and pretraining split are confirmed: the repo has no LICENSE, and the split is not stated in the README.
+5. LinOSS, last.
+
+Motion channels are dropped: every block's depthwise temporal conv already forms frame differences. Gated DeltaNet and LinOSS keep no long-context argument at T = 32.
+
+**4. Masked feature modelling (MFM): design, fixed now and not tuned on any evaluation set.**
+- **Code:**
+  - `cardiac/mfm.py`, `scripts/pretrain_mfm.py`, and `train.py --init-block`.
+  - Tests: `tests/test_mfm.py`, 11 tests.
+  - CPU smoke run on the real cached features (64 videos, 2 × 3 batches) on 2026-11-26. No GPU run.
+- **Pretraining set:**
+  - exactly the fine-tuning run's training set: the four training folds minus the inner set; no labels are read.
+  - `load_block` refuses a checkpoint whose block, features, T/stride/pad, fold, fold seed or inner fraction differ from the fine-tuning run's. This was tested, and a smoke check refused fold 1 and no-fold runs for a fold-0 block.
+- **Masking:**
+  - half of the 32 clip positions, in spans of 4 positions (8 video frames at stride 2, wider than the 4-frame reach of the widest stack), at a random offset;
+  - one learned mask vector in input-feature space; padding copies of a masked frame are masked too.
+- **Target and loss:** each 768-d stream is layer-normalised; MSE on masked real frames; a linear reconstruction head on the block output, discarded after pretraining.
+- **Optimisation:** 20 epochs, AdamW 1e-3, weight decay 1e-4, cosine with 5% warm-up, batch 16. The pretraining seed equals the fine-tuning seed.
+- **Fine-tuning:** the locked recipe of item 2, unchanged (same learning rate). The EF head starts from scratch.
+- **Sync configuration:** sync uses `clock=fixed`. Clip clocks (hr, mix, tempered) are refused because they would read the masked input.
+- **Arms (each 5 folds × 2 seeds):**
+  - Primary: sync 3 layers, from scratch and with MFM.
+  - Secondary, run after the primary: tuned Mamba 2 layers, from scratch and with MFM (Mamba also decays, +0.146 on VAL).
+  - Diagnostic: the identity head (no temporal block, one seed per fold), to measure how much of the decay sits in the head.
+  - BiGRU arms are added only if a claim across blocks is wanted.
+- **"Pretraining learned something"** only if its final loss divided by the clip-mean reference loss (`ratio` in log.jsonl) is below 1. Otherwise the run is reported as failed pretraining, and not re-tuned.
+
+**5. Prediction (fixed before the first run).**
+- Swing S = held-out MAE at end of schedule − held-out MAE at the inner-selected epoch, seed-averaged per video, n = 7465. On VAL, sync's corresponding swing was +0.229 (R40-last − R40-best, seeds 0–2).
+- **P1 (primary):** S(sync, MFM) < S(sync, scratch). The paired ΔS = S_MFM − S_scratch has a 95% CI entirely below 0.
+- **Outcome labels, decided now:**
+
+| Outcome | Condition |
+|---|---|
+| closes the gap | P1 holds and the 95% CI of S(sync, MFM) includes 0 |
+| reduces the gap | P1 holds and that CI stays above 0 |
+| no effect | the ΔS CI includes 0 |
+| worse | the ΔS CI lies entirely above 0 |
+
+- If S(sync, scratch) itself has a 95% CI including 0 on CV, there is no decay to close. P1 is then reported as untestable, not as a success.
+- **P2 (secondary, reported whatever P1 shows):** end-of-schedule MAE and inner-selected MAE, sync MFM − sync scratch. P1 does not predict a lower MAE; a smaller swing with an unchanged inner-selected MAE is a valid P1 result.
+- **Risks, stated in advance:**
+  1. The head overfits too. The identity head, with no temporal block, also peaks at epochs 15–20 of 40 (single-rate features, 3 seeds), and MFM pretrains only the block and its input projection, never the head. If the identity arm's swing is comparable to sync's, block-only pretraining cannot close the gap. A null P1 then says nothing against MFM as a representation learner.
+  2. Fine-tuning at the unchanged learning rate of 1e-3 for 40 epochs may wash out the pretrained initialisation. A lower fine-tuning rate is a separate, later question, not a rescue of this test.
+  3. Feature-level reconstruction on frozen features may learn mostly appearance. The `ratio` diagnostic shows whether it uses temporal context at all.
+
+**6. Correction.** Entry 9's clock row was wrong. `cardiac_clock`'s ~5% (clip-level, `check_clock.py`: median 4.0–4.9%, 6–9% octave errors) is correct. The 0.7% / 4.7% of `hr_reference.py` is the agreement between two whole-video periods, a different quantity. The docstring now states both.
