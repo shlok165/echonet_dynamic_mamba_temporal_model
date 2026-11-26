@@ -516,3 +516,28 @@ User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one 
 - **Secondary, sync − tuned Mamba: +0.036 [+0.009, +0.063], p 0.009; 90% CI [+0.013, +0.059], TOST ±0.10 passes.** Tuned Mamba is ahead of sync out of fold, within the equivalence margin.
 - Out-of-fold MAE: sync 3.970, BiGRU 4.030, Mamba 3.934. Not comparable with split MAE (A18 item 7).
 - Single seeds (descriptive): sync − BiGRU −0.031 (seed 0, CI includes 0) and −0.055 (seed 1).
+
+### A20 (2026-11-26 21:00, before any run below exists and before any MFM number has been read): overnight queue after the MFM arm
+User instruction of 2026-11-26 evening. Queue `E:\echo_project\logs\mm_queue15.sh` (outside the repo) starts when queue 14 ends. Order fixed: item 1, then 2, then 3; if the night is cut short, item 1 is what exists. One retry per failed run, blocked steps skipped and logged, no waiting for a reply. A memory headroom below 10 GB after the 5-minute gate is flagged in `logs/q15_flags.txt`, and WSL is not touched. No run starts with less than 1 GB free on E:.
+
+1. **Three-seed robustness extension of the A18 CV. Declared, not a re-test.**
+   - Reason: the A18 primary cleared on the two-seed average (−0.060 [−0.095, −0.026]); seed 0 alone gave −0.031 with a CI including 0.
+   - Runs: seed 2 for every fold and all three models (15 runs), identical to A18 in everything else; settings check against the R20-last seed-2 runs.
+   - Analysis, once: `scripts/cv_r20_3seed.py --final` → `results/cv_r20_3seed.json`. It reuses cv_r20's assembly, bootstrap and wording thresholds unchanged, and prints the two-seed result beside the three-seed one plus seed 2 alone.
+   - **The two-seed A18/A19 result stays the primary and is reported as such. The three-seed version is reported beside it whichever way it moves; its wording label is descriptive.** `results/cv_r20.json` is not rewritten.
+2. **MFM follow-up: blocked, decided now, before any MFM number is read.**
+   - The bar named for it is A17 P1: a smaller best-vs-last swing, S = end-of-schedule MAE minus inner-selected MAE, with MAE no worse than baseline.
+   - S needs inner-split selection, so it can't be computed. The A18 MFM arm (item 9) trains with `--val-every -1`, no inner split and only end-of-schedule weights. A18 item 9 already says it does not test P1.
+   - So the bar cannot be evaluated. The conditional matched comparison (pretrained vs baseline sync, 3 seeds, R20-last, official split) does not run; it would also be another look at VAL.
+   - The skip is logged, and MFM stays future work. The A18 MFM arm's exploratory output (`mfm_cv20_explore.json`) is not read before the talk.
+3. **Two architecture checks on sync. Expected gain near zero; run so that they are measured, not speculated about.**
+   - **fin, final-state readout** (`FeatModel pool=final`): mean pool ⊕ block output at the last time step (forward scan's end, no backward term) ⊕ at the first (backward scan's end). Head input 3 × 256; 2,418,162 parameters (+131,072, head only).
+   - **trap, Mamba-3 exponential-trapezoidal discretisation** (`SyncMixer disc=trap`): h_t = a_t h_{t−1} + (1−λ_t) Δ_t a_t B_{t−1} x_{t−1} + λ_t Δ_t B_t x_t, mirrored for the backward scan. λ_t = sigmoid(linear(x_t)) per head and direction, initialised at 0.5. λ = 1 is the current exponential-Euler model. Local conv, B/C and clock are unchanged. 2,336,338 parameters (+49,248).
+     - The matrix form is tested against the explicit recurrence in both directions (`tests/test_arch_checks.py`, float64, 1e-10).
+   - **Instrument: the A18 cross-validation, not the official split.** A17 made CV on TRAIN the default for new blocks because VAL is spent. "3 seeds each" is implemented as seeds 0–2 in every fold (2 arms × 5 folds × 3 seeds = 30 runs, about 5 h), paired with the sync CV runs of the same fold and seed.
+     - Run order is seed-major, so a cut-short night still leaves whole folds.
+   - Analysis, once: `scripts/arch_cv20.py --final` → `results/arch_cv20.json`. It reports the paired ΔMAE (arm − sync) with 95% CI and p, plus TOST ±0.10. Each arm is reported separately, without correction.
+     - Wording fixed now: "arm ahead" / "arm behind" / "no detectable difference", plus "equivalent within 0.10" when the TOST passes.
+   - Neither arm replaces the submitted model, whatever the result.
+4. **Disk.** About 45 × 35 MB ≈ 1.6 GB on E: (4 GB free before the MFM arm). This is flagged to the user, not waited on.
+5. **Smoke tests.** One epoch, 48 videos, CPU: runs `_smoke_a20_fin` and `_smoke_a20_trap` in `runs/` and `results/`. No analysis reads them.

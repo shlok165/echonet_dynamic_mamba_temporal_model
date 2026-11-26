@@ -466,7 +466,11 @@ class FeatModel(nn.Module):
         self.temporal = make_temporal(temporal, d_t, d_model, n_layers, **kw)
         self.phase = PhasePool(d_model, pool_k) if pool == "phase" else None
         self.attn = nn.Linear(d_model, 1) if pool == "attn" else None          # learned attention pooling
-        d_head = d_model + (self.phase.out_dim if self.phase is not None else 0)
+        # pool="final": the mean pool concatenated with the block output at the two ends of the clip, where the
+        # bidirectional scans finish (last step: forward scan's final state, no backward term; first step: the
+        # backward scan's final state), like a BiGRU's final hidden states. Head input 3 * d_model.
+        self.final = pool == "final"
+        d_head = d_model * (3 if self.final else 1) + (self.phase.out_dim if self.phase is not None else 0)
         self.head = nn.Sequential(nn.Linear(d_head, d_model), nn.GELU(), nn.Linear(d_model, 1))
 
     def forward(self, video, valid=None):
@@ -485,6 +489,8 @@ class FeatModel(nn.Module):
         else:
             w = valid.to(z.dtype).unsqueeze(-1)
             pooled = (z * w).sum(1) / w.sum(1).clamp_min(1)
+        if self.final:
+            pooled = torch.cat((pooled, z[:, -1].to(pooled.dtype), z[:, 0].to(pooled.dtype)), -1)
         if self.phase is not None:
             pooled = torch.cat((pooled, self.phase(z, f, self.temporal).to(pooled.dtype)), -1)
         return {"ef": self.head(self.head_drop(pooled)).squeeze(-1), "Z": z, "F": f}

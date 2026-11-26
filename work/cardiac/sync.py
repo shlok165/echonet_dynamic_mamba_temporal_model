@@ -130,8 +130,27 @@ def ssd_bidirectional(x, dt, A, Bf, Cf, Bb, Cb, D):
     return ssd_core(x, dt, A, torch.stack((Bf, Bb), 2), torch.stack((Cf, Cb), 2), D)
 
 
-def ssd_core(x, dt, A, Bs, Cs, D):
-    """ssd_bidirectional with B/C stacked as (B, T, 2, N) (forward, backward)."""
+def trap_weights(dt, lam, H):
+    """Mamba-3 exponential-trapezoidal discretisation in matrix form (dt, lam: (B, T, 2H), forward heads first).
+
+    Forward:  h_t = a_t h_{t-1} + (1-l_t) dt_t a_t B_{t-1} x_{t-1} + l_t dt_t B_t x_t,  y_t = C_t . h_t
+    Backward: k_t = a_t k_{t+1} + (1-l_t) dt_t a_t B_{t+1} x_{t+1} + l_t dt_t B_t x_t,  y_t = C_t . (k_t - l_t dt_t B_t x_t)
+    (a_t = exp(dt_t A); l = 1 recovers the exponential-Euler recurrences of ssd_bidirectional.)
+    Unrolled, input s reaches output t with the same decay L[t, s] as before and weight
+      forward,  s < t: l_s dt_s + (1-l_{s+1}) dt_{s+1};   s = t: l_t dt_t
+      backward, s > t: l_s dt_s + (1-l_{s-1}) dt_{s-1}
+    Returns u (B, T, 2H), the off-diagonal weight of every kept (t, s), and corr (B, T, H), the amount by which
+    the forward diagonal weight is smaller (u_t - corr_t = l_t dt_t)."""
+    g, b = lam * dt, (1 - lam) * dt
+    z = torch.zeros_like(b[:, :1])
+    nxt, prv = torch.cat((b[:, 1:], z), 1), torch.cat((z, b[:, :-1]), 1)
+    return torch.cat((g[..., :H] + nxt[..., :H], g[..., H:] + prv[..., H:]), -1), nxt[..., :H]
+
+
+def ssd_core(x, dt, A, Bs, Cs, D, lam=None):
+    """ssd_bidirectional with B/C stacked as (B, T, 2, N) (forward, backward).
+    lam: None = exponential-Euler (the default model); (B, T, 2H) in [0, 1] = Mamba-3 exponential-trapezoidal
+    (trap_weights)."""
     Bsz, T, H, P = x.shape
     a = dt * A                                                                    # (B, T, 2H) <= 0
     cs = a.cumsum(1)
@@ -145,7 +164,11 @@ def ssd_core(x, dt, A, Bs, Cs, D):
     sign = (1 - 2 * torch.arange(2, device=x.device, dtype=diff.dtype)).view(1, 2, 1, 1, 1)  # no H2D copy
     L = torch.where(keep, diff * sign, float("-inf")).exp()
     G = torch.einsum("btkn,bskn->bkts", Cs, Bs)[:, :, None]                       # (B, 2, 1, T, T)
-    M = (L * G * dt.transpose(1, 2).unflatten(1, (2, H))[..., None, :]).sum(1)  # (B, H, T, T)
+    w, corr = (dt, None) if lam is None else trap_weights(dt, lam, H)
+    M = (L * G * w.transpose(1, 2).unflatten(1, (2, H))[..., None, :]).sum(1)   # (B, H, T, T)
+    if corr is not None:
+        gd = (Cs[:, :, 0] * Bs[:, :, 0]).sum(-1)                                  # forward C_t . B_t, (B, T)
+        M = M - torch.diag_embed((gd[..., None] * corr).transpose(1, 2))
     xh = x.transpose(1, 2)                                                        # (B, H, T, P)
     y = M @ xh + D[None, :, None, None] * xh
     return y.transpose(1, 2)                                                      # (B, T, H, P)
@@ -164,9 +187,15 @@ class SyncMixer(nn.Module):
     """
 
     def __init__(self, d_model, expand=2, headdim=32, d_state=16, rot_pairs=4, harmonics=(1, 2),
-                 d_conv=3, dt_min=1e-3, dt_max=1e-1, A_init_range=(1.0, 16.0), clock="hr", conv_pad="zeros"):
+                 d_conv=3, dt_min=1e-3, dt_max=1e-1, A_init_range=(1.0, 16.0), clock="hr", conv_pad="zeros",
+                 disc="euler"):
         """conv_pad="replicate" pads the local temporal conv with the edge frames instead of zeros, which
-        removes a systematic artefact at the first/last frame of the clip."""
+        removes a systematic artefact at the first/last frame of the clip.
+        disc="trap": Mamba-3 exponential-trapezoidal discretisation (trap_weights) with a data-dependent
+        l_t = sigmoid(lam_proj(x)) per head and direction, initialised at 0.5 (the trapezoid rule); "euler" (the
+        default) is the exponential-Euler discretisation and creates no extra parameters. Everything else
+        (local conv, B/C, clock rotation) is unchanged."""
+        assert disc in ("euler", "trap")
         super().__init__()
         self.d_inner = expand * d_model
         assert self.d_inner % headdim == 0 and 2 * rot_pairs <= d_state and d_conv % 2 == 1
@@ -186,6 +215,11 @@ class SyncMixer(nn.Module):
         self.D = nn.Parameter(torch.ones(self.H))
         self.norm = RMSNorm(self.d_inner)
         self.out_proj = nn.Linear(self.d_inner, d_model, bias=False)
+        self.lam_proj = None                     # created last, so the other parameters keep their seeded init
+        if disc == "trap":
+            self.lam_proj = nn.Linear(self.d_inner, 2 * self.H)
+            nn.init.zeros_(self.lam_proj.weight)
+            nn.init.zeros_(self.lam_proj.bias)
 
     def rotation(self, omega, T, device):
         """(cos, sin) of the clock angle k_j * omega * t, each (B, T, R); None if not rotating.
@@ -217,8 +251,10 @@ class SyncMixer(nn.Module):
                 BC = rotate_leading_pairs(BC, rot[0], rot[1], self.R)
             dt = F.softplus(p[..., 4 * self.N:] + self.dt_bias.float())
             A = -torch.exp(self.A_log.float())
+            lam = None if self.lam_proj is None else torch.sigmoid(F.linear(x.float(), self.lam_proj.weight.float(),
+                                                                         self.lam_proj.bias.float()))
             y = ssd_core(x.float().view(Bsz, T, self.H, self.P), dt, A, BC[:, :, 0::2], BC[:, :, 1::2],
-                         self.D.float()).reshape(Bsz, T, self.d_inner)
+                         self.D.float(), lam).reshape(Bsz, T, self.d_inner)
         y = self.norm(y.to(z.dtype) * F.silu(z))
         return self.out_proj(y)
 
