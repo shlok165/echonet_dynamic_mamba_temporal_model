@@ -517,7 +517,7 @@ User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one 
 - Out-of-fold MAE: sync 3.970, BiGRU 4.030, Mamba 3.934. Not comparable with split MAE (A18 item 7).
 - Single seeds (descriptive): sync − BiGRU −0.031 (seed 0, CI includes 0) and −0.055 (seed 1).
 
-### A20 (2026-11-26 21:00, before any run below exists and before any MFM number has been read): overnight queue after the MFM arm
+### A20 (2026-11-26 20:38, before any run below exists and before any MFM number has been read): overnight queue after the MFM arm
 User instruction of 2026-11-26 evening. Queue `E:\echo_project\logs\mm_queue15.sh` (outside the repo) starts when queue 14 ends. Order fixed: item 1, then 2, then 3; if the night is cut short, item 1 is what exists. One retry per failed run, blocked steps skipped and logged, no waiting for a reply. A memory headroom below 10 GB after the 5-minute gate is flagged in `logs/q15_flags.txt`, and WSL is not touched. No run starts with less than 1 GB free on E:.
 
 1. **Three-seed robustness extension of the A18 CV. Declared, not a re-test.**
