@@ -459,3 +459,48 @@ Motion channels are dropped: every block's depthwise temporal conv already forms
   3. Feature-level reconstruction on frozen features may learn mostly appearance. The `ratio` diagnostic shows whether it uses temporal context at all.
 
 **6. Correction.** Entry 9's clock row was wrong. `cardiac_clock`'s ~5% (clip-level, `check_clock.py`: median 4.0–4.9%, 6–9% octave errors) is correct. The 0.7% / 4.7% of `hr_reference.py` is the agreement between two whole-video periods, a different quantity. The docstring now states both.
+
+### A18 (2026-11-26 14:40, before any CV run exists): cross-validation under R20-last, started before the talk
+User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one substantial post-talk analysis. It starts tonight so that results exist on the 28th. Where they differ, this supersedes A17 item 2 (the instrument, for this CV) and A17 items 4–5 (the status of MFM).
+
+1. **Cost, from the queue-13 logs.**
+   - R20-last runs took 15.5 min (sync), 15.0 (BiGRU) and 16.2 (Mamba) wall clock, including 14.3 / 14.4 / 16.1 min of training and a 0.8 min VAL pass.
+   - A fold model trains on 80% of the videos and has no VAL pass, so the estimate is about 12.5 min for sync and BiGRU and 14 min for Mamba, held-out evaluation included.
+   - 30 runs ≈ 6.5–7 h (the user's estimate was 10 h at 20 min per run).
+2. **Folds.**
+   - 5 folds over the 7465 TRAIN videos, split by video ID: `cardiac.dataset.cv_folds`, a seeded permutation of the sorted IDs, fold seed 0. Each fold holds 1493 videos, and each fold model trains on 5972.
+   - VAL and TEST are untouched. `train.py --val-every -1` loads no VAL clip, computes no VAL number and writes no `best.pt`.
+   - Checked on fold 0: no video is both in training and held out.
+3. **Models.** sync 3 layers (2,287,090), tuned BiGRU 3 layers (1,742,593), tuned Mamba 2 layers (1,729,025), with the configurations of the R20-last runs.
+4. **Recipe = R20-last.**
+   - Multi-rate input, Huber δ 0.25, AdamW 1e-3, weight decay 1e-4, EMA 0.999, batch 16, 20-epoch cosine with 5% warm-up, T 32, stride 2, loop padding.
+   - End-of-schedule EMA weights: no epoch is selected and there is no inner split.
+   - Seeds 0 and 1 per fold, averaged within each fold before the out-of-fold vector is formed.
+   - Held-out evaluation: 4 clips, T 32 (`evaluate.py --split CVHELD --ckpt last`).
+   - A settings check confirms that each CV `args.json` equals the R20-last run of the same model and seed, apart from the fold settings and `--val-every`.
+5. **Endpoints.**
+   - Primary: paired ΔMAE sync − tuned BiGRU over all 7465 out-of-fold videos; bootstrap over videos (10,000, seed 0); 95% CI and p.
+   - Secondary: sync − tuned Mamba, with its 90% CI and the TOST at ±0.10.
+   - Descriptive: MAE, RMSE and bias per model, per fold, and for single seeds.
+   - One analysis, after all runs: `scripts/cv_r20.py --final`, which refuses to run otherwise. No held-out number is read before it.
+6. **Wording, fixed now** (the thresholds of the earlier branch rule, entry 3, applied to the CV gap):
+
+| Label | Condition |
+|---|---|
+| R1 replicates | gap ≤ −0.05 and 95% CI below 0 |
+| R2 inconclusive | gap ≤ −0.05 and the CI includes 0 |
+| R3 collapses (headline) | gap above −0.05 |
+
+   - R3 carries one of three sub-labels: "a smaller advantage remains" (CI below 0), "no detectable difference" (CI includes 0), or "reversed" (CI above 0).
+   - Under R3 the headline is that the validation gap does not replicate out of fold, a split artefact in the user's words. The write-up then also says that the fold models train on 80% of the data, so this design cannot separate a training-size effect from a split effect.
+7. **Write-up statement, reported whichever way the result falls:** "Fold models train on 5972 videos (80% of TRAIN), so CV MAE is not comparable with MAE on the official split; this measures the difference between architectures, not the leaderboard number."
+8. **Failures.**
+   - One retry from scratch per run: partial runs are moved aside and never resumed. A 12-minute stall counts as a failure.
+   - A fold-model with one seed left uses that seed. A fold in which any model has no seed is dropped for all three models, and n is reported.
+   - The queue stops before its next run if `claudescienceprompt.md` changes.
+9. **MFM: second, exploratory, future work, not part of the results.**
+   - It runs only if the CV analysis finishes before 2026-11-27 08:00.
+   - Design: sync with its block pretrained by `pretrain_mfm.py` (A17 item 4 settings) on the same fold's 5972 training videos, per fold and seed, then the A18 recipe with `--init-block`. It is compared with the A18 sync runs (`scripts/mfm_cv20_explore.py --final`). One attempt each.
+   - A17's swing prediction (P1) needs inner-split selection and 40 epochs, so this does not test it. A17 items 4–5 remain the design for future work.
+10. **Projected precision, to be checked:** video SE of the paired gap about 0.016 (0.038 × √(1288 / 7465)). The per-video spread on TRAIN may differ.
+11. **Queue and smoke test.** The queue is `E:\echo_project\logs\mm_queue14.sh`, outside the repo. The smoke test (48 training videos, 1 epoch, fold 0) left a run `_smoke_cv20_sync_f0_s0` in `runs/` and `results/`; no analysis reads it.

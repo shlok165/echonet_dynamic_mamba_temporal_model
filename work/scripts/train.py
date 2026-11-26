@@ -83,7 +83,7 @@ def get_args(argv=None):
     ap.add_argument("--loss", default="mse", choices=["mse", "l1", "huber"],
                     help="EF regression loss on standardised EF (huber: --huber-delta, in EF SDs)")
     ap.add_argument("--huber-delta", type=float, default=0.25)
-    ap.add_argument("--val-every", type=int, default=1, help="VAL every k epochs and at the end (0 = end only)")
+    ap.add_argument("--val-every", type=int, default=1, help="VAL every k epochs and at the end (0 = end only; -1 = never: no VAL clip is loaded or evaluated, no best.pt; for CV runs read at end of schedule)")
     ap.add_argument("--fold", type=int, default=None, help="CV inside TRAIN: hold out this fold (0..n_folds-1)")
     ap.add_argument("--n-folds", type=int, default=5)
     ap.add_argument("--fold-seed", type=int, default=0)
@@ -223,7 +223,9 @@ def main(argv=None):
     train_ds = Clips("TRAIN", mode="random", augment=args.augment, aug=args.aug, subset_frac=args.subset_frac,
                      subset_seed=args.subset_seed, max_videos=args.max_videos, **common, **alt)
     train_ds.sample_seed = args.seed
-    val_ds = Clips("VAL", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common)
+    assert args.val_every >= -1 and not (args.val_every < 0 and args.inner_frac), "--inner-frac needs --val-every >= 0"
+    val_ds = (Clips("VAL", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common)
+              if args.val_every >= 0 else None)
     inner_ds = (Clips("TRAIN", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common, **inner_kw)
                 if args.inner_frac else None)
     sampler = EpochSampler(len(train_ds), seed=args.seed)
@@ -232,8 +234,8 @@ def main(argv=None):
     train_dl = DataLoader(train_ds, batch_size=args.batch, sampler=sampler, drop_last=True, **lkw)
     # separate, smaller persistent worker pool for validation (re-spawning 8 Windows workers each epoch
     # cost ~40 s); speed only, results are unaffected
-    val_dl = DataLoader(val_ds, batch_size=args.batch, shuffle=False, num_workers=args.val_workers,
-                        pin_memory=True, persistent_workers=args.val_workers > 0)
+    val_dl = (DataLoader(val_ds, batch_size=args.batch, shuffle=False, num_workers=args.val_workers,
+                         pin_memory=True, persistent_workers=args.val_workers > 0) if val_ds is not None else None)
     inner_dl = (DataLoader(inner_ds, batch_size=args.batch, shuffle=False, num_workers=args.val_workers,
                            pin_memory=True, persistent_workers=args.val_workers > 0) if inner_ds is not None else None)
 
@@ -306,7 +308,7 @@ def main(argv=None):
         (run_dir / "args.json").write_text(json.dumps(vars(args), indent=1))
         info = {"params_total": count_params(model), "params_temporal": count_params(model.temporal),
                 "params_trainable": sum(p.numel() for p in model.parameters() if p.requires_grad),
-                "n_train": len(train_ds), "n_val_videos": len(val_ds.names), "cap_gib": cap / GiB,
+                "n_train": len(train_ds), "n_val_videos": len(val_ds.names) if val_ds is not None else 0, "cap_gib": cap / GiB,
                 "n_inner_videos": len(inner_ds.names) if inner_ds is not None else 0}
         (run_dir / "info.json").write_text(json.dumps(info, indent=1))
         print(json.dumps(info))
@@ -353,7 +355,7 @@ def main(argv=None):
         eval_model = ema.module if ema is not None else model
         # --val-every k: VAL only every k-th epoch and at the end (k = 0: only at the end). With the end-of-schedule
         # checkpoint rule VAL is for logging only, and skipping it saves ~45% of the epoch time.
-        do_val = epoch + 1 == args.epochs or (args.val_every > 0 and (epoch + 1) % args.val_every == 0)
+        do_val = args.val_every >= 0 and (epoch + 1 == args.epochs or (args.val_every > 0 and (epoch + 1) % args.val_every == 0))
         val = evaluate(eval_model, val_dl, dev, args.pool_valid) if do_val else {}
         inner = evaluate(eval_model, inner_dl, dev, args.pool_valid) if do_val and inner_dl is not None else {}
         rec = {"epoch": epoch, "train_loss": float(np.mean(losses)), "lr": sched.get_last_lr()[0],
