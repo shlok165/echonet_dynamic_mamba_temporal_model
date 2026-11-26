@@ -460,7 +460,7 @@ Motion channels are dropped: every block's depthwise temporal conv already forms
 
 **6. Correction.** Entry 9's clock row was wrong. `cardiac_clock`'s ~5% (clip-level, `check_clock.py`: median 4.0–4.9%, 6–9% octave errors) is correct. The 0.7% / 4.7% of `hr_reference.py` is the agreement between two whole-video periods, a different quantity. The docstring now states both.
 
-### A18 (2026-11-26 14:40, before any CV run exists): cross-validation under R20-last, started before the talk
+### A18 (2026-11-26 14:35, before any CV run exists): cross-validation under R20-last, started before the talk
 User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one substantial post-talk analysis. It starts tonight so that results exist on the 28th. Where they differ, this supersedes A17 item 2 (the instrument, for this CV) and A17 items 4–5 (the status of MFM).
 
 1. **Cost, from the queue-13 logs.**
@@ -504,3 +504,8 @@ User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one 
    - A17's swing prediction (P1) needs inner-split selection and 40 epochs, so this does not test it. A17 items 4–5 remain the design for future work.
 10. **Projected precision, to be checked:** video SE of the paired gap about 0.016 (0.038 × √(1288 / 7465)). The per-video spread on TRAIN may differ.
 11. **Queue and smoke test.** The queue is `E:\echo_project\logs\mm_queue14.sh`, outside the repo. The smoke test (48 training videos, 1 epoch, fold 0) left a run `_smoke_cv20_sync_f0_s0` in `runs/` and `results/`; no analysis reads it.
+12. **Addendum 14:36, before any CV run started.** The first launch (14:35) was stopped while it waited at its memory gate; no run had started.
+    - Reason: WSL holds 7.7 GB of commit memory (39.8 GB used of a ceiling of about 52 GB). That is the condition of the 00:45 crash in queue 12, and a run with 6 data workers needs about 16 GB.
+    - Change: the CV runs use 3 data workers (2 for the held-out evaluation, 3 for MFM pretraining), with a 10 GB memory gate.
+    - Every training clip is seeded per item and epoch, so this changes speed, not the data seen. The settings check allows `workers`.
+    - The time estimate rises; it is measured after the first run.
