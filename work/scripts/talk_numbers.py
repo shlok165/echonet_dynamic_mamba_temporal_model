@@ -155,6 +155,8 @@ def main():
     t10p = R_DIR / "r20_seeds10_val.json"                       # written once by r20_seeds10.py --final (A14)
     T10 = json.load(open(t10p)) if t10p.exists() else None
     ALL10, NEW5, OLD5 = "all seeds (primary, A14)", "seeds 5-9 only (never seen before)", "seeds 0-4 (already reported)"
+    if T10:
+        T10["wording_branch"] = T10["wording_branch"].replace("<=", "≤").replace("->", "→").replace("p x 3", "p × 3")
     J = {"generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "n_VAL": n, "transformer_third_seed_landed": tf2, "matched_5_seeds": matched5,
          "ten_seed_extension_landed": T10 is not None}
     D = Doc()
@@ -351,7 +353,8 @@ def main():
         D.p(f"**Pre-decided wording (A14):** {T10['wording_branch']}.", "",
             f"Per-seed sync − BiGRU, seeds {lab10}: " + " / ".join(f"{x:+.3f}" for x in a10b["per_seed"]) + ".", "",
             f"Where the uncertainty comes from (sync − BiGRU, {K10} seeds): standard error {a10b['se']:.3f} from the sample of {n} videos, {a10b['seed_se']:.3f} from seeds. More seeds hardly shrink the first one "
-            f"(it was {T10[OLD5]['sync_minus_bigru']['se']:.3f} at 5 seeds).", "")
+            f"(it was {T10[OLD5]['sync_minus_bigru']['se']:.3f} at 5 seeds). Seeds 5–9 are new training seeds evaluated on the same {n} videos: "
+            "they replicate the result across training randomness, not across data.", "")
         D.p("![fig4](talk_figs/fig4_r20_last_10seeds.png)", "")
         J["R20_last_10seed"] = {k: T10[k] for k in (OLD5, ALL10, NEW5)}
         J["R20_last_10seed_wording"] = T10["wording_branch"]
@@ -535,7 +538,7 @@ def main():
         f"R20-last, seeds 0–2: {nm('sync')} − {nm('mamba3')} (matched size) is {ma20['dMAE']:+.3f}, 90% CI {ci(ma20['ci90'])}, also equivalent. The matched-size equivalence was tested only at R20-last (passes) and R40-last ({R40p['sync - mamba 3L (matched)']['dMAE']:+.3f}, 90% CI {ci(R40p['sync - mamba 3L (matched)']['ci90'])}, fails).",
         f"R20-last, 5 seeds: {nm('sync')} − {nm('bigru')} is {b20['dMAE']:+.3f} {ci(b20['ci95'])}, p {pf(b20['p'])} (uncorrected): ahead by point estimate, not significant (the data allow up to {abs(b20['ci95'][0]):.2f} better or {b20['ci95'][1]:.2f} worse).",
         f"Adding layers to the baselines to match sync's size changed neither at R20-last (seeds 0–2): matched BiGRU − tuned BiGRU {lb['dMAE']:+.3f} (p {pf(lb['p'])}), matched Mamba − tuned Mamba {lm['dMAE']:+.3f} (p {pf(lm['p'])}).",
-        f"**Best single model always carries its rule** (an instance of the finding). Mamba ({M['mamba'][2]:,} params) is lowest under R20-last ({mae5[('mamba', 'R20-last')].mean():.3f}, 5 seeds) and under both cyclic rules (CYC-snap {mae5[('mamba', 'CYC-snap')].mean():.3f}, 5 seeds; CYC-last {bestm['CYC-last']:.3f}, seeds 0–2); sync ({M['sync'][2]:,}) is lowest under R40-best ({bestm['R40-best']:.3f}, seeds 0–2) and BiGRU ({M['bigru'][2]:,}) under R40-last ({bestm['R40-last']:.3f}, seeds 0–2). These are point estimates (margins and intervals in section 1). Mamba's 5-member ensemble ({ens5['MAE']['mamba']:.3f}, R20-last) is the lowest of the three.",
+        f"**Best single model always carries its rule** (an instance of the finding). Mamba ({M['mamba'][2]:,} params) is lowest under R20-last ({mae5[('mamba', 'R20-last')].mean():.3f}, 5 seeds{f"; {T10[ALL10]['MAE_mean']['mamba']:.3f}, {T10['K']} seeds" if T10 else ""}) and under both cyclic rules (CYC-snap {mae5[('mamba', 'CYC-snap')].mean():.3f}, 5 seeds; CYC-last {bestm['CYC-last']:.3f}, seeds 0–2); sync ({M['sync'][2]:,}) is lowest under R40-best ({bestm['R40-best']:.3f}, seeds 0–2) and BiGRU ({M['bigru'][2]:,}) under R40-last ({bestm['R40-last']:.3f}, seeds 0–2). These are point estimates (margins and intervals in section 1). Mamba's 5-member ensemble ({ens5['MAE']['mamba']:.3f}, R20-last) is the lowest of the three.",
         f"5-member ensembles at R20-last (seeds 0–4, K = 5): sync − BiGRU {ens_b['dMAE']:+.3f} {ci(ens_b['ci95'])} (p {pf(ens_b['p'])}) and sync − Mamba {ens_m['dMAE']:+.3f} {ci(ens_m['ci95'])} (p {pf(ens_m['p'])}). Quote both together; uncorrected; the arm was chosen after seeing seeds 0–2.",
         "TEST (first look only, 2026-10-31, single-rate models, best epoch on VAL, untuned baselines, n = 1,277): sync − BiGRU −0.062, p 0.093, as published.",
     ]
@@ -551,7 +554,7 @@ def main():
         f"\"The heart-rate clock helps\" (fixed clock − HR clock {hr['dMAE']:+.3f} {ci(hr['ci95'])} at best epoch, single-rate, {SR['sync_fixed'][2]:,} params; the final model uses a fixed learned period).",
     ]
     if T10:
-        base10 = (f"R20-last, multi-rate, Huber, {nm('sync')} − {nm('bigru')}, {K10} seeds ({lab10}), n = {n}: {a10b['dMAE']:+.3f} {ci(a10b['ci95'])}, p {pf(a10b['p'])} uncorrected, "
+        base10 = (f"R20-last, multi-rate, Huber, {nm('sync')} − {nm('bigru')}, {K10} seeds ({lab10}), n = {n}: {a10b['dMAE']:+.3f} {ci(a10b['ci95'])}, sync lower in {a10b['n_seeds_sync_lower']} of {K10} seeds, p {pf(a10b['p'])} uncorrected, "
                   f"{pf(a10b['p_x3_looks']) if a10b['p_x3_looks'] < 1 else '1'} after multiplying by the three looks (3, 5, 10 seeds). 5 seeds: {b20['dMAE']:+.3f} {ci(b20['ci95'])}, p {pf(b20['p'])}. "
                   f"Seeds 5–9 alone: {n10b['dMAE']:+.3f} {ci(n10b['ci95'])}, p {pf(n10b['p'])}.")
         wb = T10["wording_branch"]
@@ -595,10 +598,11 @@ def main():
            f"({pf(a10b['p_x3_looks']) if a10b['p_x3_looks'] < 1 else '1'} after the three looks), and seeds 5–9 alone give {n10b['dMAE']:+.3f} {ci(n10b['ci95'])}, p {pf(n10b['p'])}." if T10 else ""),
         "2. **The R40-last equivalence failure is a restatement of the decay difference, not independent support.** Equivalence was tested at matched size (3-layer Mamba, 2,167,041 params) under two rules: it passes at R20-last and fails at R40-last. The restatement is shown only for the tuned 2-layer Mamba (the gap change of +0.083 equals the swing difference); the matched 3-layer Mamba has no best-epoch evaluation, so the same check cannot be made for it.",
         "3. **TEST.** The 2026-10-31 test look covered the single-rate models only and compared them with untuned BiGRU and Mamba baselines (best epoch on VAL); there is no second look.",
-        f"4. **Mamba is the best single model and the best ensemble at R20-last** ({mae5[('mamba', 'R20-last')].mean():.3f}; ensemble of 5: {r20['ensembles']['5']['MAE']['mamba']:.3f}); under other rules the order changes (section 1).",
+        f"4. **Mamba is the best single model and the best ensemble at R20-last** ({mae5[('mamba', 'R20-last')].mean():.3f}; ensemble of 5: {r20['ensembles']['5']['MAE']['mamba']:.3f}"
+        + (f"; {T10['K']} seeds {T10[ALL10]['MAE_mean']['mamba']:.3f}, ensemble of {T10['K']}: {T10['ensembles'][str(T10['K'])]['MAE']['mamba']:.3f}" if T10 else "") + "); under other rules the order changes (section 1).",
         "5. **The best epoch is picked on VAL,** so R40-best is optimistic for every model, and the swing contains that optimism as well as late degradation.",
         "6. **The intervals resample videos, not seeds;** 3, 5 or 10 seeds per model as labelled, and the two seeds added after the first three showed how much a 3-seed gap can move."
-        + (f" The {'video sample is the larger source of uncertainty' if a10b['se'] > a10b['seed_se'] else 'seeds are the larger source of uncertainty'} (sync − BiGRU, {K10} seeds: standard error {a10b['se']:.3f} from videos, {a10b['seed_se']:.3f} from seeds), and all {n} videos are one validation set from one centre." if T10 else ""),
+        + (f" The {'video sample is the larger source of uncertainty' if a10b['se'] > a10b['seed_se'] else 'seeds are the larger source of uncertainty'} (sync − BiGRU, {K10} seeds: standard error {a10b['se']:.3f} from videos, {a10b['seed_se']:.3f} from seeds), and all {n} videos are one validation set from one centre; seeds 5–9 are new seeds, not new videos." if T10 else ""),
         "7. **Multiplicity.** The p values are uncorrected except where the table says Holm; five checkpoint rules and several baselines were examined.",
         "8. **Frozen encoder.** Results depend on the frozen PanEcho image encoder (CC BY-NC-SA weights, not retrained here); the temporal block is trained on cached features.",
         "9. **Data.** EchoNet-Dynamic (Stanford AIMI, https://doi.org/10.71718/yqp5-y078); aggregates only, no per-video predictions are shown.", "")
