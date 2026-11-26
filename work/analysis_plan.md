@@ -509,3 +509,10 @@ User decisions of 2026-11-26. Submission is on 2026-11-29, so the CV is the one 
     - Change: the CV runs use 3 data workers (2 for the held-out evaluation, 3 for MFM pretraining), with a 10 GB memory gate.
     - Every training clip is seeded per item and epoch, so this changes speed, not the data seen. The settings check allows `workers`.
     - The time estimate rises; it is measured after the first run.
+
+### A19 (2026-11-26 20:25): A18 result, analysed once
+- 30 of 30 runs completed on the first attempt; settings check: 0 differ, 0 missing. `cv_r20.py --final` ran once (20:09); n = 7465, all folds, both seeds everywhere.
+- **Primary, sync − tuned BiGRU: −0.060 [−0.095, −0.026], p 0.0002, SE 0.018** (projected 0.016). **R1 replicates.** Sync is ahead in 5/5 folds.
+- **Secondary, sync − tuned Mamba: +0.036 [+0.009, +0.063], p 0.009; 90% CI [+0.013, +0.059], TOST ±0.10 passes.** Tuned Mamba is ahead of sync out of fold, within the equivalence margin.
+- Out-of-fold MAE: sync 3.970, BiGRU 4.030, Mamba 3.934. Not comparable with split MAE (A18 item 7).
+- Single seeds (descriptive): sync − BiGRU −0.031 (seed 0, CI includes 0) and −0.055 (seed 1).
