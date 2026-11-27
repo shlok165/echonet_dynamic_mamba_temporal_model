@@ -91,6 +91,9 @@ def get_args(argv=None):
                     help="hold out this fraction of the training videos (seeded by --fold-seed and --fold, the same "
                          "for every model and seed) as an inner selection set; it is evaluated every --val-every "
                          "epochs and the epoch with the lowest inner MAE is saved as best_inner.pt (analysis_plan A7)")
+    ap.add_argument("--no-val", action="store_true",
+                    help="never load or evaluate VAL (no best.pt); with --inner-frac the inner set is still evaluated "
+                         "every --val-every epochs and selects best_inner.pt (analysis_plan A22: VAL is spent)")
     ap.add_argument("--cycles", type=int, default=1,
                     help="cyclic cosine with this many equal cycles; saves the (EMA) weights at each cycle end as snap<i>.pt")
     ap.add_argument("--mixup", type=float, default=0.0, help="Beta(a,a) clip mixup on features and EF (0 = off)")
@@ -225,7 +228,7 @@ def main(argv=None):
     train_ds.sample_seed = args.seed
     assert args.val_every >= -1 and not (args.val_every < 0 and args.inner_frac), "--inner-frac needs --val-every >= 0"
     val_ds = (Clips("VAL", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common)
-              if args.val_every >= 0 else None)
+              if args.val_every >= 0 and not args.no_val else None)
     inner_ds = (Clips("TRAIN", mode="multi", n_clips=args.val_clips, max_videos=args.max_videos, **common, **inner_kw)
                 if args.inner_frac else None)
     sampler = EpochSampler(len(train_ds), seed=args.seed)
@@ -356,13 +359,13 @@ def main(argv=None):
         # --val-every k: VAL only every k-th epoch and at the end (k = 0: only at the end). With the end-of-schedule
         # checkpoint rule VAL is for logging only, and skipping it saves ~45% of the epoch time.
         do_val = args.val_every >= 0 and (epoch + 1 == args.epochs or (args.val_every > 0 and (epoch + 1) % args.val_every == 0))
-        val = evaluate(eval_model, val_dl, dev, args.pool_valid) if do_val else {}
+        val = evaluate(eval_model, val_dl, dev, args.pool_valid) if do_val and val_dl is not None else {}
         inner = evaluate(eval_model, inner_dl, dev, args.pool_valid) if do_val and inner_dl is not None else {}
         rec = {"epoch": epoch, "train_loss": float(np.mean(losses)), "lr": sched.get_last_lr()[0],
                "train_time_s": train_time, "data_wait_s": data_wait, "val_time_s": time.perf_counter() - t1,
                "peak_gib": peak, **{f"val_{k}": v for k, v in val.items()}, **{f"inner_{k}": v for k, v in inner.items()}}
-        is_best = do_val and val["MAE"] < best
-        best = min(best, val["MAE"]) if do_val else best
+        is_best = bool(val) and val["MAE"] < best
+        best = min(best, val["MAE"]) if val else best
         is_best_inner = bool(inner) and inner["MAE"] < best_inner
         best_inner = min(best_inner, inner["MAE"]) if inner else best_inner
         ck = {"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),

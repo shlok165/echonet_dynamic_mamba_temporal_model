@@ -551,3 +551,42 @@ User instruction of 2026-11-26 evening. Queue `E:\echo_project\logs\mm_queue15.s
 - **Item 3 (measurements of tried alternatives; the submitted model is unchanged).** 30/30 runs on the first attempt; settings check 0 differ, 0 missing; n = 7465, seeds 0–2 in every fold. Two arms, uncorrected as declared.
   - Final-state readout − sync: +0.027 [+0.001, +0.054], p 0.040 → "arm behind; equivalent within 0.10" (p 0.08 if Bonferroni over the two arms).
   - Mamba-3 trapezoid − sync: −0.011 [−0.030, +0.007], p 0.23 → "no detectable difference; equivalent within 0.10".
+
+### A22 (2026-11-27 16:27, before any run below exists): P1 mechanism test, stacked MFM + trapezoid arm, MFM seed 2
+User instructions of 2026-11-27. The user has read the exploratory A18 MFM result: MFM − scratch −0.026 [−0.067, +0.017], p 0.23, pretraining ratio about 0.66 in all ten runs.
+- **Run order:** item 1, then item 3, then item 2, then the A17 identity diagnostic. If the night is cut short, item 1 and item 3 are what exist.
+- **Queue and rules:** `E:\echo_project\logs\mm_queue16.sh` (outside the repo). One retry per failed run or pretraining; memory and disk are flagged in `logs/q16_flags.txt`, not fought.
+- **MFM status:** it stays future work until something clears its declared bar. The submitted model changes only under item 3's rule.
+
+1. **A17 P1: the mechanism test the exploratory arm could not run.** Design exactly as in A17 items 2, 4 and 5:
+   - 5 folds × seeds 0 and 1. Each run carves a 10% inner set from its training folds (`--inner-frac 0.1`, selects `best_inner.pt`) and uses a 40-epoch cosine; the rest of the recipe is unchanged.
+   - VAL is never loaded: `train.py --no-val`, new, default off, so earlier runs are unchanged.
+   - Arms: scratch sync (`…_sync_fx_l3s32_cv40i`) and MFM sync (`…_mfm_cv40i`). The MFM block is pretrained on exactly that run's training set: the training folds minus the inner set, runs `mfmi_…`, A17 item 4 settings. `load_block` refuses a block from another split; this was tested.
+   - Each run is read twice on its held-out fold: the inner-selected and the end-of-schedule weights.
+   - **Prediction, as committed in A17 item 5 on 2026-11-26 and unchanged:** swing S = MAE(last) − MAE(inner-selected), seed-averaged per video.
+     - **P1: S(MFM) < S(scratch); the paired ΔS has a 95% CI entirely below 0.**
+     - Labels: closes / reduces the gap, no effect, worse. "Untestable" applies if S(scratch)'s own CI includes 0.
+     - P2 (MAE at both readings) is reported whatever P1 shows.
+     - Risk 1 (the head overfits too) is restated: if the identity diagnostic swings like sync, block-only pretraining cannot close the gap.
+   - Analysis, once: `scripts/mfm_p1.py --final` → `results/mfm_p1.json`. It is reported whichever way it falls.
+2. **MFM seed 2: a declared extension, not a replacement.**
+   - 5 pretrainings and 5 R20-last fine-tunes against the existing scratch seed-2 runs.
+   - `scripts/mfm_cv20_3seed.py --final` → `results/mfm_cv20_explore_3seed.json`. It prints the three-seed comparison beside the two-seed exploratory number, and stays exploratory.
+3. **One improvement attempt: MFM stacked with the trapezoid, a single combined arm.**
+   - `disc=trap` throughout. The block is pretrained with the trapezoid (A17 item 4 settings, the fold's 5972 training videos, runs `mfm_…_trap_cv20_…`), then the R20-last recipe with `--init-block`; seeds 0–2. It is compared with the existing scratch sync CV runs at the same folds and seeds.
+   - **Prediction: about −0.037,** the sum of the two independent estimates (MFM −0.026 with 2 seeds; trapezoid −0.011 with 3). This is at the edge of what the design detects (SE about 0.010–0.014).
+   - **Adoption rule:** the arm becomes the submitted model only if its 95% CI lies entirely below 0. Otherwise it is reported as a measured null beside the other two checks, and the submitted model is unchanged.
+   - Analysis, once: `scripts/stack_cv20.py --final` → `results/stack_cv20.json`. Descriptively, it also gives the arm against tuned BiGRU and tuned Mamba on the same CV, which is needed only if the arm is adopted.
+   - **Caveats, stated in advance:**
+     - (a) Stacking two sub-threshold effects in the expectation that they add is optimistic.
+     - (b) Both components were chosen after their point estimates were seen on these same 7465 videos, against the same scratch runs (seeds 0–1 for MFM, 0–2 for the trapezoid). A 95% CI below 0 here is therefore not a fresh test, and its nominal level overstates the evidence; some regression towards zero is expected.
+     - (c) If the arm is adopted, the submitted model's official-split numbers do not exist (VAL is spent), and the 10-seed VAL comparisons describe plain sync. The write-up would then rest on the CV comparisons, and TEST stays the single final look (A17 item 2). Those are decisions for the user.
+4. **A17 identity diagnostic (risk 1), last.** The identity block, seed 0 per fold, with item 1's design. `mfm_p1.py --final --part identity` reports S(identity) beside S(scratch, seed 0). Descriptive.
+5. **Cost and disk.**
+   - Expected per run, from queue 14/15 logs (18 s per training epoch, about 3 min startup, 1.2 min per held-out reading): about 20 min for a 40-epoch inner run, 10.5 min for an R20-last run, 9–10 min for a pretraining.
+   - Totals: item 1 about 8 h, item 3 about 5 h, item 2 about 1.7 h, identity about 1.5 h; about 16 h in all.
+   - Disk: about 2.0 GB of 3.9 GB free on E:. No run starts below 1 GB.
+6. **Smoke tests (2026-11-27, GPU, ≤ 300 videos, 1–3 epochs):**
+   - trapezoid pretraining → `--init-block`; inner-split pretraining → `--inner-frac 0.1 --no-val` fine-tune → both held-out readings;
+   - refusal of an inner-split block by a run without an inner split.
+   - Runs `_smoke_a22_*` are in `runs/` and `results/`; no analysis reads them.
