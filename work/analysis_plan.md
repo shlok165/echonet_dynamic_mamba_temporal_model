@@ -541,3 +541,13 @@ User instruction of 2026-11-26 evening. Queue `E:\echo_project\logs\mm_queue15.s
    - Neither arm replaces the submitted model, whatever the result.
 4. **Disk.** About 45 × 35 MB ≈ 1.6 GB on E: (4 GB free before the MFM arm). This is flagged to the user, not waited on.
 5. **Smoke tests.** One epoch, 48 videos, CPU: runs `_smoke_a20_fin` and `_smoke_a20_trap` in `runs/` and `results/`. No analysis reads them.
+
+### A21 (2026-11-27 05:52): A20 results, each analysed once
+- **Item 1 (robustness extension; the A19 two-seed result stays primary).** 15/15 seed-2 runs on the first attempt; settings check 0 differ, 0 missing.
+  - Three seeds: sync − tuned BiGRU −0.060 [−0.094, −0.026], p 0.0002, R1 wording unchanged; sync ahead in 5/5 folds.
+  - sync − tuned Mamba +0.032 [+0.008, +0.056], p 0.007, TOST ±0.10 passes.
+  - Seed 2 alone: sync − BiGRU −0.037 [−0.077, +0.005]. Single-seed gaps are −0.031, −0.055 and −0.037; only the seed-averaged gap has a CI below 0.
+- **Item 2.** Skipped as declared; no MFM number read.
+- **Item 3 (measurements of tried alternatives; the submitted model is unchanged).** 30/30 runs on the first attempt; settings check 0 differ, 0 missing; n = 7465, seeds 0–2 in every fold. Two arms, uncorrected as declared.
+  - Final-state readout − sync: +0.027 [+0.001, +0.054], p 0.040 → "arm behind; equivalent within 0.10" (p 0.08 if Bonferroni over the two arms).
+  - Mamba-3 trapezoid − sync: −0.011 [−0.030, +0.007], p 0.23 → "no detectable difference; equivalent within 0.10".
