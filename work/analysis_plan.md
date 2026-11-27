@@ -606,3 +606,6 @@ User instruction of 2026-11-27 about 19:58: "run test first and give result and 
 
 ### A25 (2026-11-27 19:58, before any full TEST reading exists): faster TEST schedule
 User instruction "do even quicker". The full brief evaluation (clip lengths, shuffle, smoothness, stability, periodicity, ED/ES probe) is run for the two models the course brief requires (sync and BiGRU), seeds 0–2, two readings at a time; tuned Mamba gets the T 32 reading for seeds 0–9 only (accuracy rows and paired test unchanged; its temporal rows are left blank). Analysis (`test_final.py`) unchanged. Script `E:\echo_project\logs\mm_test_fast.sh`.
+
+### A26 (2026-11-27 20:30, before any probe result of a multi-rate model exists): ED/ES probe on Z_t only
+The reference probe on the 3072-d encoder features (F) ran out of memory twice (1.6 GiB float64 arrays, RAM shared with queue 16). The brief requires the probe on Z_t; the F probe is an extra reference. For the final-configuration TEST readings the probe is run on Z_t only (`evaluate.py --probe-feats Z`, new option, default unchanged); readings run one at a time; a reading whose clip-length sweep is complete gets `--probe-only`. The single-rate F reference (2.16 / 2.35 frames) stays reported. `test_final.py` tolerates a missing F probe. Script `E:\echo_project\logs\mm_test_final.sh`.

@@ -120,7 +120,9 @@ def main():
             pr = [f["probe"]["32"] for f in F if "probe" in f and "32" in f["probe"]]
             if pr:
                 o["probe_Z_ED_ES"] = [float(np.mean([p["Z"]["test"][k]["mean"] for p in pr])) for k in ("ED", "ES")]
-                o["probe_F_ED_ES"] = [float(np.mean([p["F"]["test"][k]["mean"] for p in pr])) for k in ("ED", "ES")]
+                prF = [p for p in pr if "F" in p]
+                if prF:
+                    o["probe_F_ED_ES"] = [float(np.mean([p["F"]["test"][k]["mean"] for p in prF])) for k in ("ED", "ES")]
                 o["probe_window_centre_ED_ES"] = [pr[0]["Z"]["window_centre_reference"][k]["mean"] for k in ("ED", "ES")]
             o["full_seeds"] = len(F)
         out["models"][m] = o

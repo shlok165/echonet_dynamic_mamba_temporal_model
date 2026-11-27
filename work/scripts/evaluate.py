@@ -230,6 +230,9 @@ def main():
     ap.add_argument("--probe-train-frac", type=float, default=0.3)
     ap.add_argument("--lams", nargs="+", type=float, default=[1e-3, 1e-2, 1e-1, 1, 10, 100, 1e3, 1e4, 1e5, 1e6])
     ap.add_argument("--probe-only", action="store_true", help="skip the T sweep, (re)run only the probe")
+    ap.add_argument("--probe-feats", nargs="+", default=["Z", "F"], choices=["Z", "F"],
+                    help="features to probe: Z (temporal block output) and F (encoder features, reference; needs ~6 GB "
+                         "of RAM for the 3072-d multi-rate input)")
     ap.add_argument("--split", default="TEST", choices=["TEST", "VAL", "CVHELD"],
                     help="VAL = development evaluation; CVHELD = the held-out TRAIN fold of a --fold run")
     ap.add_argument("--temporal-override", default="", help="inference-only temporal options, e.g. min_clock_T=24")
@@ -305,10 +308,11 @@ def main():
         return
     res["probe"] = {}
     for T in (args.probe_Ts or [a["T"]]):
-        res["probe"][T] = {f: probe(model, a, dev, T, args, f) for f in ("Z", "F")}
+        res["probe"][T] = {f: probe(model, a, dev, T, args, f) for f in args.probe_feats}
         p = res["probe"][T]
+        pf = (f"F ED {p['F']['test']['ED']['mean']:.2f} ES {p['F']['test']['ES']['mean']:.2f}" if "F" in p else "F skipped")
         print(f"probe T={T}: Z ED {p['Z']['test']['ED']['mean']:.2f} ES {p['Z']['test']['ES']['mean']:.2f} | "
-              f"F ED {p['F']['test']['ED']['mean']:.2f} ES {p['F']['test']['ES']['mean']:.2f} | window-centre ED "
+              f"{pf} | window-centre ED "
               f"{p['Z']['window_centre_reference']['ED']['mean']:.2f} (frames)", flush=True)
         out_json.write_text(json.dumps(res, indent=1, default=float))
     print("wrote", out_json)
