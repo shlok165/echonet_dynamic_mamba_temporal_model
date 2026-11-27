@@ -37,6 +37,10 @@ CONFIGS = {
     "sync_harm_range": ("sync", 2, {"clock": "hr", "conv_pad": "replicate", "harm_k": 16, "range_k": 16}),
     "bigru_harm_range": ("bigru", 3, {"harm_k": 16, "range_k": 16}),
     "panecho_tf": ("panecho_tf", 4, {}),
+    # multi-rate models of the paper (run with --d-in 3072)
+    "mr_sync_l3s32": ("sync", 3, {"clock": "fixed", "conv_pad": "replicate", "d_state": 32}),
+    "mr_bigru_drop1": ("bigru", 3, {"dropout": 0.1}),
+    "mr_mamba_ind2": ("mamba", 2, {"expand": 1, "in_drop": 0.2}),
 }
 
 
