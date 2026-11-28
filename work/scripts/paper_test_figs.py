@@ -58,9 +58,6 @@ def pca_fig():
                 ax.set_ylabel(LAB[m], fontsize=8)
     cb = fig.colorbar(sc, ax=axes, shrink=0.7, pad=0.02)
     cb.set_label("frame within clip", fontsize=7)
-    axes[0, 0].scatter([], [], marker="s", facecolor="none", edgecolor="red", label="ED")
-    axes[0, 0].scatter([], [], marker="^", facecolor="none", edgecolor="red", label="ES")
-    fig.legend(loc="lower right", fontsize=7, frameon=False)
     fig.savefig(OUT / "fig_pca_test.pdf", bbox_inches="tight")
     fig.savefig(OUT / "fig_pca_test.png", dpi=200, bbox_inches="tight")
 
@@ -78,7 +75,7 @@ def ba_fig():
         p = np.mean(P, 0)
         mean, diff = (p + y) / 2, p - y
         b, sd = diff.mean(), diff.std(ddof=1)
-        hb = ax.hexbin(mean, diff, gridsize=30, cmap="Blues", mincnt=1)
+        hb = ax.hexbin(mean, diff, gridsize=30, cmap="Blues", mincnt=3)
         for v, ls in ((b, "-"), (b - 1.96 * sd, "--"), (b + 1.96 * sd, "--")):
             ax.axhline(v, color="k", ls=ls, lw=0.8)
         ax.set_title(f"{LAB[m]}: bias {b:+.2f}, limits [{b - 1.96 * sd:+.1f}, {b + 1.96 * sd:+.1f}]", fontsize=8)
