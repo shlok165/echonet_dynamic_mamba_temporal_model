@@ -124,7 +124,7 @@ work/                      all code
 All commands below are **PowerShell, run from the `work` folder**. On Linux replace `.\py.cmd` with `python` (after
 exporting the environment variables of Step 2).
 
-### Step 0. Get the data and the encoder weights
+### Step 0: Get the data and the encoder weights
 
 1. **EchoNet-Dynamic:** request access from Stanford AIMI (research use agreement), download and unzip it. You need
    `FileList.csv`, `VolumeTracings.csv` and the `Videos/` folder.
@@ -132,7 +132,7 @@ exporting the environment variables of Step 2).
    (https://github.com/CarDS-Yale/PanEcho/releases/v1.0) and place it at
    `<ECHO_DATA>\third_party\panecho_weights\panecho.pt` (ECHO_DATA is chosen in Step 2).
 
-### Step 1. Clone and create the environment
+### Step 1: Clone and create the environment
 
 ```powershell
 git clone https://github.com/shlok165/echonet_dynamic_mamba_temporal_model.git
@@ -151,7 +151,7 @@ Pick the PyTorch CUDA wheel that matches your driver (see pytorch.org). Check th
 .\py.cmd -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
 
-### Step 2. Set your paths
+### Step 2: Set your paths
 
 Three places hold paths; edit them once:
 
@@ -176,7 +176,7 @@ export ECHO_DATA=/data/echo_project ECHO_CACHE2=/data/echo_project/cache2 TORCH_
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 ```
 
-### Step 3. Sanity checks (2 minutes)
+### Step 3: Sanity checks (2 minutes)
 
 ```powershell
 .\py.cmd -m unittest discover -s tests -v      # unit tests (models, Sync block, metrics, dataset)
@@ -186,7 +186,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 `make_ed_es.py` is needed by the ED/ES probe in the full evaluation. It also checks the data: EF recomputed from the
 tracings should match `FileList.csv` with MAE ≈ 1.07.
 
-### Step 4. Cache the frozen PanEcho features (run once, slowest step)
+### Step 4: Cache the frozen PanEcho features (run once, slowest step)
 
 The final model reads **four feature streams per frame** ("multi-rate input"): three 3-frame stacks with spacing 1, 2
 and 4, plus the single frame. Each command writes one float16 `.npy` per video and is resumable (finished videos are
@@ -202,7 +202,7 @@ skipped if you stop and restart).
 Options: `--workers 3` (video-decoding processes), `--chunk 128` (frames per GPU batch; lower it if you run out of GPU
 memory).
 
-### Step 5. Smoke test (1–2 minutes)
+### Step 5: Smoke test (1–2 minutes)
 
 ```powershell
 .\py.cmd scripts\train.py --run smoke_sync --temporal sync --n-layers 3 `
@@ -213,7 +213,7 @@ memory).
 
 If this finishes and prints a VAL MAE, everything is wired correctly.
 
-### Step 6. Train the final models
+### Step 6: Train the final models
 
 The three models use **exactly the same recipe**; only `--temporal`, `--n-layers` and `--temporal-kw` differ.
 Run names follow `pe3xd24x1_<model>_ema20_hub_s<seed>`; the analysis scripts look for these names.
@@ -256,7 +256,7 @@ Notes:
   (`--ckpt last` below), never the best VAL epoch. Add `--val-every 0` to validate only at the end (faster).
 - On a GPU with more memory, raise `--cap-gib` (default 5.5 GiB) and `--workers`.
 
-### Step 7. Evaluate on the validation set
+### Step 7: Evaluate on the validation set
 
 ```powershell
 foreach ($m in 'sync_fx_l3s32','bigru_drop1','mamba_ind2') {
@@ -271,7 +271,7 @@ foreach ($m in 'sync_fx_l3s32','bigru_drop1','mamba_ind2') {
 `--fast` gives EF metrics and predictions only; drop it for the full protocol (clip lengths 8–128, frame shuffle,
 smoothness, periodicity, ED/ES probe, Bland-Altman plot).
 
-### Step 8 (optional). 5-fold cross-validation inside TRAIN (primary result)
+### Step 8 (optional): 5-fold cross-validation inside TRAIN (primary result)
 
 Each fold model trains on four folds (5,972 videos) and is evaluated once on the held-out fold. VAL and TEST are not
 used. 3 models × 5 folds × 2 seeds = 30 runs.
@@ -288,7 +288,7 @@ foreach ($seed in 0,1) { foreach ($f in 0..4) {
 .\py.cmd scripts\cv_r20.py --final         # out-of-fold paired comparison -> results\cv_r20.json
 ```
 
-### Step 9. Final evaluation on the official TEST set (do this once, at the end)
+### Step 9: Final evaluation on the official TEST set (do this once, at the end)
 
 ```powershell
 foreach ($m in 'sync_fx_l3s32','bigru_drop1','mamba_ind2') {
@@ -305,7 +305,7 @@ foreach ($m in 'sync_fx_l3s32','bigru_drop1','mamba_ind2') {
 All design choices were made on VAL / cross-validation; the TEST set should be read only once, after everything is
 fixed.
 
-### Step 10 (optional). Other experiments
+### Step 10 (optional): Other experiments
 
 | Script | What it does |
 |---|---|
