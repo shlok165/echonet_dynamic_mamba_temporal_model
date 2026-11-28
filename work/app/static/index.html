@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoSync · EF from Echo Video</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%233d6a91'/%3E%3Cpath d='M2 9h3l1.5-4 2 7 1.5-3H14' fill='none' stroke='white' stroke-width='1.4'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>EchoSync</h1>
+    <span class="subtitle">Ejection fraction estimation from echocardiography video</span>
+  </div>
+  <div class="sys" id="sys">Connecting to local model server…</div>
+</header>
+
+<main class="layout">
+  <!-- left: input + pipeline -->
+  <aside class="col left">
+    <section class="block">
+      <h2>Input</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="video/*,.avi,.mp4,.mov,.mkv,.webm" hidden>
+        <span>Drop an apical four-chamber echo video here</span>
+        <span class="drop-hint">.avi or .mp4 · <u>browse files</u></span>
+      </label>
+      <div class="file-info" id="file-info" hidden></div>
+      <h3>Validation examples</h3>
+      <div class="examples" id="examples"><span class="muted">Loading…</span></div>
+      <p class="note">Processed locally on this machine's GPU. The video is not uploaded anywhere else.</p>
+    </section>
+
+    <section class="block">
+      <h2>Pipeline</h2>
+      <ol class="steps" id="steps">
+        <li data-stage="decode"><span class="mark"></span><span class="name">Decode video</span><span class="time num"></span><span class="detail num">RGB, resized 256, cropped 224</span></li>
+        <li data-stage="encode"><span class="mark"></span><span class="name">PanEcho encoder (frozen)</span><span class="time num"></span><span class="detail num">4 streams × 768 per frame</span></li>
+        <li data-stage="sync"><span class="mark"></span><span class="name">Sync temporal model</span><span class="time num"></span><span class="detail num">10 seeds × 4 clips of 32 frames</span></li>
+        <li data-stage="explain"><span class="mark"></span><span class="name">Attribution</span><span class="time num"></span><span class="detail num">gradient × input, seed 0, clip 1</span></li>
+      </ol>
+    </section>
+  </aside>
+
+  <!-- centre: the echo video with attribution -->
+  <section class="col hero">
+    <div class="hero-inner" id="hero">
+      <div class="hero-head">
+        <h2>Echo video</h2>
+        <span class="meta num" id="clip-meta"></span>
+      </div>
+      <div class="video" id="video">
+        <canvas id="vid"></canvas>
+        <div class="video-empty" id="video-empty">Upload an echo video to begin.</div>
+      </div>
+      <div class="controls" id="controls">
+        <button id="play" class="btn" disabled>Pause</button>
+        <span class="num frame-read" id="frame-read"></span>
+        <label class="check"><input type="checkbox" id="ov" checked> Attribution overlay</label>
+        <input type="range" id="ov-op" min="0" max="100" value="70" aria-label="Overlay opacity">
+        <select id="speed" class="btn" aria-label="Playback speed">
+          <option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option><option value="1">1×</option>
+        </select>
+      </div>
+      <div class="timeline">
+        <div class="tl-head">
+          <span>Frame attribution</span>
+          <span class="muted" id="tl-note">share of the prediction per frame; 1× = uniform</span>
+        </div>
+        <div class="tl-chart"><canvas id="att"></canvas><div class="tip num" id="tip" hidden></div></div>
+        <div class="legend">
+          <span><i class="sw-line"></i>frame attribution</span>
+          <span><i class="sw-clock"></i>cardiac clock, one learned period<span class="num" id="clock-p"></span></span>
+          <span><i class="sw-cmap"></i>pixel attribution, low to high</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- right: result -->
+  <aside class="col right">
+    <section class="block">
+      <h2>Ejection fraction</h2>
+      <div id="ef-empty" class="empty">Upload an echo video to begin.</div>
+      <div id="ef-result" hidden>
+        <div class="ef-big"><span id="ef-num"></span><span class="unit">%</span></div>
+        <div class="ef-cat" id="ef-cat"></div>
+        <div class="efbar" id="efbar">
+          <div class="seg reduced" style="left:0;width:40%"></div>
+          <div class="seg mild" style="left:40%;width:10%"></div>
+          <div class="seg normal" style="left:50%;width:50%"></div>
+          <div class="pin label" id="pin-label" hidden></div>
+          <div class="pin pred" id="pin-pred"></div>
+        </div>
+        <div class="efbar-axis num"><span style="left:0">0</span><span style="left:40%">40</span><span style="left:50%">50</span><span style="left:100%">100</span></div>
+        <dl class="kv" id="ef-kv"></dl>
+      </div>
+    </section>
+
+    <section class="block" id="seeds-block" hidden>
+      <h2>Per-seed predictions</h2>
+      <svg class="dotplot" id="dotplot" viewBox="0 0 280 40" preserveAspectRatio="none"></svg>
+      <table class="tbl num" id="seed-table"></table>
+    </section>
+  </aside>
+</main>
+
+<footer class="foot">Research prototype, not a medical device.</footer>
+<div class="dropzone-full" id="dropfull">Drop the video to analyse it</div>
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
