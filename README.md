@@ -321,7 +321,8 @@ fixed.
 
 A local web page: upload an apical four-chamber echo video and get the predicted EF (mean of the ten final Sync seeds ×
 4 clips), a pixel heat map over the video and a frame-attribution timeline. Needs the ten trained Sync runs
-(`pe3xd24x1_sync_fx_l3s32_ema20_hub_s0..9`) and the PanEcho weights.
+(`pe3xd24x1_sync_fx_l3s32_ema20_hub_s0..9`) and the PanEcho weights. To get the trained runs without training them,
+download them from the weights link in Section 9 and put the `checkpoints/` folders in `<ECHO_DATA>\runs\`.
 
 ```powershell
 cd work
@@ -342,8 +343,8 @@ The server binds to 127.0.0.1 only. Research prototype, not a medical device. De
 <ECHO_DATA>\results\*.json     aggregated statistics (r20_seeds10_val, cv_r20, test_final, ...)
 ```
 
-Data-derived files (features, predictions, checkpoints, CSVs) are git-ignored and must not be published (EchoNet-Dynamic
-research use agreement).
+Data-derived files (features, predictions, CSVs) are git-ignored and must not be published (EchoNet-Dynamic research
+use agreement). Checkpoints are also git-ignored. The final Sync weights are shared separately (see Section 9).
 
 ## 8. Troubleshooting
 
@@ -372,6 +373,13 @@ research use agreement).
   }
   ```
 
+- **Trained Sync weights and checkpoints** (final configuration, 10 seeds) are available, view only, at
+  https://drive.google.com/drive/folders/1M6dnMBT8s6IUVGJjRTb2WPV950Ya23zT. The folder holds:
+  - `weights/sync_s0..9.pt`: end-of-training EMA weights only;
+  - `checkpoints/<run>/`: the full training run folders.
+
+  For non-commercial research use only. The files contain no videos, labels or per-video predictions. SHA-256 sums
+  are in `weights and checkpoints.txt`.
 - **PanEcho** (Holste et al., JAMA 2025; https://github.com/CarDS-Yale/PanEcho, CC BY-NC-SA 4.0): weights are not
   included. The code rebuilds the encoder and loads tensors only; it does not run PanEcho's hub code.
 - **UVT** (`work/cardiac/uvt.py`) is a re-implementation of https://github.com/HReynaud/UVT (MIT licence, © the UVT
