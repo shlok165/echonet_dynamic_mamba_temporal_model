@@ -5,6 +5,7 @@
 /*
 !/.gitignore
 !/README.md
+!/weights and checkpoints.txt
 !/architecture/
 !/baseline/
 !/commands/

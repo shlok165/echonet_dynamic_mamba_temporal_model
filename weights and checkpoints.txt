@@ -1,0 +1,27 @@
+EchoSync: Sync model weights and checkpoints (final configuration, 10 seeds)
+
+Download (public Google Drive folder):
+https://drive.google.com/drive/folders/1M6dnMBT8s6IUVGJjRTb2WPV950Ya23zT
+
+Contents:
+  README.md
+  weights/sync_s0.pt ... sync_s9.pt
+      Weights only, about 9 MB each: the end-of-training EMA weights (R20-last) used for the reported TEST results.
+  checkpoints/pe3xd24x1_sync_fx_l3s32_ema20_hub_s0 ... _s9/
+      Full training checkpoints: last.pt, best.pt, args.json, info.json, log.jsonl.
+
+Non-commercial research use only. Trained on EchoNet-Dynamic (Stanford AIMI research use agreement,
+https://doi.org/10.71718/yqp5-y078) using features from the frozen PanEcho encoder (CC BY-NC-SA 4.0).
+The files contain no videos, labels or per-video predictions.
+
+SHA-256 (weights/):
+ef9cd45e5641726db64f341109c656abcfc7eefa49794e7b69c33760c9212493  sync_s0.pt
+601b4c2c93cfd55fa417769eb0a98b01629f0312efc2f9c5ff6a7a8f4d7ae7bf  sync_s1.pt
+50cae62291b22d509d13135751abe916863b31e09a6b471ec348992527bbbce8  sync_s2.pt
+8be774063edaad4bcad5a13c504ceab81bc94002050301164edc0e6e7dee22c2  sync_s3.pt
+96162e1213af7495d3b09f707d32186f4dd4f2211b4fbf11db752639a5c23529  sync_s4.pt
+9576cb824d773c1c0b89099516cc08d982cd0966eb7a10747c7023522d33381d  sync_s5.pt
+5b530e3ff899001878bd619a1609fc8f5b936b94f6a8713d03589a8e02fdb592  sync_s6.pt
+67a4b6fa4baed7f0279a552c0548f64dcc5e7d0d10c454c67d7e9fe5a3da3a5e  sync_s7.pt
+3d6746d79b038acc20be38a2341dd160f609413b2cffd1cf597ddf5e337ee703  sync_s8.pt
+515e566f6d01e0b254b6e591684c1742a7321c1d433312bce4590ad39909bef2  sync_s9.pt
